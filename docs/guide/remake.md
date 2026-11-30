@@ -9,7 +9,7 @@ For a phone clip, screen recording or non-24-fps input, follow [prepare and fini
 Install the wheel’s `remake-client` extra for the caller. Provision the local Comfy runtime separately using [Viggle’s pinned setup](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md), ComfyUI revision `355cd6b14c92c19ac3188fe528e47a3f21ef5178`, the premerged INT8 model for the selected mode and its original VAEs. Register the Vflash conditioning nodes in that environment.
 
 ```bash
-git clone --branch v0.31.1 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.31.2 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -32,6 +32,8 @@ vflash prepare-remake-appearance portrait.jpg portrait-view --receipt prepared/w
 Pass `RemakeReference(Path("portrait-view/appearance.png"))` for appearance guidance. Use `frame=n` for a complete edited picture aligned to a source instant. Version 0.30 also accepts a mixture of timed scenes and independent appearance pictures.
 
 ### Select a view of the portrait or location {#reference-view}
+
+The selected view and fitted appearance come from the same decoded crop. Both PNGs and their SHA-256 values are saved in the output directory.
 
 Choose left, top, right and bottom on the upright photo’s 0 to 1000 grid. Omit `--box` for the whole image and choose a new output directory. Give `portrait-view/view.png` to the image editor and use `portrait-view/appearance.png` as the independent reference for this video window. Both use the same original pixels. Frame the face and hair when retaining source clothes. For a setting, include enough of its layout and inspect bystanders at the edges.
 

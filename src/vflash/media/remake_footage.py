@@ -63,12 +63,9 @@ def prepare_window(
     return receipt
 
 
-def select_appearance(source, output, box=None):
-    """Export the selected pixels of an upright photo for an image editor or video reference."""
+def _selected_pixels(source, box):
     from PIL import Image, ImageOps
 
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(output)
     with Image.open(source) as opened:
         if opened.format not in {"PNG", "JPEG", "WEBP"} or getattr(opened, "n_frames", 1) != 1:
             raise ValueError("Use one static PNG, JPEG or WebP photo")
@@ -100,11 +97,19 @@ def select_appearance(source, output, box=None):
         )
     rgb = Image.new("RGB", selected.size, "white")
     rgb.paste(selected, mask=selected.getchannel("A"))
+    return rgb, {"source_size": [width, height], "box": list(box), "pixel_box": list(rect)}
+
+
+def select_appearance(source, output, box=None):
+    """Export the selected pixels of an upright photo for an image editor or video reference."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    rgb, selection = _selected_pixels(source, box)
     with TemporaryDirectory(prefix=".vflash-view-", dir=output.parent) as tmp:
         result = Path(tmp) / "view.png"
         rgb.save(result)
         os.link(result, output)
-    return {"source_size": [width, height], "box": list(box), "pixel_box": list(rect)}
+    return selection
 
 
 def prepare_reference_view(source, directory, window_receipt, *, box=None):
@@ -118,8 +123,9 @@ def prepare_reference_view(source, directory, window_receipt, *, box=None):
         # Keep the source digest and decoded pixels tied to the same snapshot.
         snapshot = Path(tmp) / "original"
         shutil.copyfile(source, snapshot)
-        selection = select_appearance(snapshot, view, box)
-        geometry = prepare_appearance(view, appearance, window_receipt)
+        rgb, selection = _selected_pixels(snapshot, box)
+        rgb.save(view)
+        geometry = _fit_appearance(rgb, appearance, _appearance_edge(window_receipt))
         result = {
             "source_sha256": prepared_identity(snapshot),
             **selection,
@@ -130,7 +136,12 @@ def prepare_reference_view(source, directory, window_receipt, *, box=None):
         (staged / "receipt.json").write_text(
             json.dumps(result, indent=2) + "\n", encoding="utf-8"
         )
-        staged.rename(directory)
+        directory.mkdir()
+        try:
+            os.replace(staged, directory)
+        except OSError:
+            directory.rmdir()
+            raise
     return result
 
 
@@ -138,26 +149,36 @@ def prepare_appearance(source, output, receipt):
     """Fit one upright appearance photo to the unpinned Remake input contract."""
     from PIL import Image, ImageOps
 
-    from vflash.media.remake_source import valid_canvas
-
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
-    width, height = receipt.get("width"), receipt.get("height")
-    if type(width) is not int or type(height) is not int or not valid_canvas(width, height):
-        raise ValueError("Use the canvas from the prepared video receipt")
-    edge = min(width, height)
+    edge = _appearance_edge(receipt)
     with Image.open(source) as original:
         if getattr(original, "n_frames", 1) != 1 or original.width * original.height > 16777216:
             raise ValueError("Provide one still image of at most 16 megapixels")
         image = ImageOps.exif_transpose(original).convert("RGBA")
-    w, h = image.size
+    rgb = Image.new("RGB", image.size, "white")
+    rgb.paste(image, mask=image.getchannel("A"))
+    return _fit_appearance(rgb, output, edge)
+
+
+def _appearance_edge(receipt):
+    from vflash.media.remake_source import valid_canvas
+
+    width, height = receipt.get("width"), receipt.get("height")
+    if type(width) is not int or type(height) is not int or not valid_canvas(width, height):
+        raise ValueError("Use the canvas from the prepared video receipt")
+    return min(width, height)
+
+
+def _fit_appearance(rgb, output, edge):
+    from PIL import Image
+
+    w, h = rgb.size
     if min(w, h) < 32 or not 0.25 <= w / h <= 4:
         raise ValueError("The upright photo needs an aspect ratio between 1:4 and 4:1")
     scale = min(edge / min(w, h), 4096 / max(w, h))
     real = (2 * round(w * scale / 2), 2 * round(h * scale / 2))
     canvas = tuple(max(edge, ((v + 31) // 32) * 32) for v in real)
-    rgb = Image.new("RGB", image.size, "white")
-    rgb.paste(image, mask=image.getchannel("A"))
     fitted = rgb.resize(real, Image.Resampling.LANCZOS)
     # Only the grid margin extends beyond the original composition.
     result = Image.new("RGB", canvas)

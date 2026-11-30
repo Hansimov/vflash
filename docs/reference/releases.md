@@ -1,5 +1,9 @@
 # Upgrade to Vflash 0.31
 
+## 0.31.2
+
+The reference-view exporter fits the model canvas directly from the selected upright pixels. This avoids a second PNG decode while preserving both PNG files, their hashes and the selection receipt.
+
 ## 0.31.1
 
 Extract target images by time on the original source clock with `frames --source-times`. Each exported frame records its original and local time. [Source-window guide](../guide/source-window)
@@ -24,7 +28,7 @@ The release attachment `remake_window.py` runs with the original wheel. Extract 
 
 ## Install the stable release
 
-Install the wheel from [GitHub 0.31.1](https://github.com/Hansimov/vflash/releases/tag/v0.31.1) in a fresh environment and run `vflash prepare-remake-source --help`. Existing model snapshots and executor provisioning remain compatible. Docker image digests have a [separate inventory](https://github.com/Hansimov/vflash/blob/main/docker/images.json).
+Install the wheel from [GitHub 0.31.2](https://github.com/Hansimov/vflash/releases/tag/v0.31.2) in a fresh environment and run `vflash prepare-remake-source --help`. Existing model snapshots and executor provisioning remain compatible. Docker image digests have a [separate inventory](https://github.com/Hansimov/vflash/blob/main/docker/images.json).
 
 <span id="_0-16-1" aria-hidden="true"></span>
 <span id="_0-17-0" aria-hidden="true"></span>

@@ -1,5 +1,9 @@
 # 升级到 Vflash 0.31
 
+## 0.31.2
+
+参考图导出工具直接用选中的正向像素缩放模型画布，省去中间 PNG 的再次解码。两张 PNG、哈希值和选区记录均保留。
+
 ## 0.31.1
 
 用 `frames --source-times` 直接按原片时刻导出目标帧。清单保留原片与窗口两套时钟。[原片选段指南](../guide/source-window)
@@ -24,7 +28,7 @@
 
 ## 安装正式版
 
-从 [GitHub 0.31.1](https://github.com/Hansimov/vflash/releases/tag/v0.31.1) 安装 wheel，在新环境中运行 `vflash prepare-remake-source --help`。继续使用原有的模型快照和执行器。容器镜像摘要在[独立清单](https://github.com/Hansimov/vflash/blob/main/docker/images.json)中发布。
+从 [GitHub 0.31.2](https://github.com/Hansimov/vflash/releases/tag/v0.31.2) 安装 wheel，在新环境中运行 `vflash prepare-remake-source --help`。继续使用原有的模型快照和执行器。容器镜像摘要在[独立清单](https://github.com/Hansimov/vflash/blob/main/docker/images.json)中发布。
 
 <span id="_0-16-1" aria-hidden="true"></span>
 <span id="_0-17-0" aria-hidden="true"></span>
