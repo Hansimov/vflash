@@ -9,7 +9,7 @@ For a phone clip, screen recording or non-24-fps input, follow [prepare and fini
 Install the wheel’s `remake-client` extra for the caller. Provision the local Comfy runtime separately using [Viggle’s pinned setup](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md), ComfyUI revision `355cd6b14c92c19ac3188fe528e47a3f21ef5178`, the premerged INT8 model for the selected mode and its original VAEs. Register the Vflash conditioning nodes in that environment.
 
 ```bash
-git clone --branch v0.31.2 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.32.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -148,3 +148,18 @@ print(result['artifact'], result['media'])
 ```
 
 Pass the returned `artifact` path to the [finish command](./source-window). If the export is longer than the selected footage, check that the receipt belongs to this window and compare the exported frame count with its `content_frames`.
+
+## Revise a shot on one resident lane
+
+Set `reuse_source_encoding=True` on the first request and each revision. Submit them sequentially to the same owned Comfy process with node-output caching enabled (for example, `--cache-classic`). Keep the prepared source file immutable at the same path. Each revision can change its prompt, ordered pictures or seed and needs its own execution directory.
+
+```python
+from dataclasses import replace
+
+first = replace(request, reuse_source_encoding=True)
+revision = replace(first, prompt="Give the same ceramic surface a blue glaze.")
+```
+
+The first call encodes the source at its normal position in the conditioner. Subsequent calls can reuse the full-precision latent stored on CPU. Source pixels, VAE instance and full- or half-size mode must match. A different source, an evicted graph entry or a new server needs a fresh encode. The cache belongs to the runner's graph and ends with it. Keep each tenant's inputs and cache within its owned runtime. The default request continues to use ordinary conditioning.
+
+On a single RTX PRO 6000, three warm 90-frame, 480 × 480 edits with sound took 16.5–16.6 s with source reuse and 19.8–20.4 s with ordinary encoding. The source and final sampler tensors matched in the paired renders. The final H.264 video can vary even between two ordinary encodes. These timings cover an already running lane.

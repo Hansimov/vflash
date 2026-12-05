@@ -81,6 +81,7 @@ class RemakeRequest:
     prepared_text: PreparedRemakeText | None = None
     half_size_source_reference: bool = False
     keyframe_until: float = 0.9
+    reuse_source_encoding: bool = False
 
     def __post_init__(self):
         if (
@@ -88,6 +89,7 @@ class RemakeRequest:
                 self.prepared_text is not None
                 and not isinstance(self.prepared_text, PreparedRemakeText)
             )
+            or type(self.reuse_source_encoding) is not bool
             or not isinstance(self.source, Path)
             or not isinstance(self.prompt, str)
             or not self.prompt.strip()
@@ -271,7 +273,9 @@ def remake_graph(
         "8": node("GetVideoComponents", video=["7", 0]),
         "11": node(
             "VFlashRemakeCanvas"
-            if selective or min(request.width, request.height) > 736
+            if request.reuse_source_encoding
+            or selective
+            or min(request.width, request.height) > 736
             else "RemakeConditioning",
             **conditioning,
         ),
@@ -298,6 +302,14 @@ def remake_graph(
             codec="h264",
         ),
     }
+    if request.reuse_source_encoding:
+        graph["27"] = node(
+            "VFlashRemakeSourceCache",
+            vae=["5", 0],
+            source=["8", 0],
+            half_size=request.half_size_source_reference,
+        )
+        graph["11"]["inputs"]["source_cache"] = ["27", 0]
     if request.half_size_source_reference:
         graph["11"]["inputs"]["half_size_source_reference"] = True
     if request.prepared_text is not None:

@@ -1,4 +1,8 @@
-# Upgrade to Vflash 0.31
+# Upgrade to Vflash 0.32
+
+## 0.32.0
+
+Remake requests can reuse one immutable source clip's VAE encoding across revisions on a resident lane. Enable `reuse_source_encoding` on the first and subsequent requests. Each revision keeps its own execution identity and result. [Source editing guide](../guide/remake#revise-a-shot-on-one-resident-lane)
 
 ## 0.31.2
 

@@ -1,4 +1,4 @@
-"""Larger explicit canvases through the pinned original Remake conditioning.
+"""Prepared canvases and exact VAE reuse through the original Remake conditioning.
 
 The original node owns canvas transforms, noise, pins, text and audio. An image
 that it encodes as both a reference and an exact-size pin can share its latent.
@@ -6,6 +6,9 @@ The caller owns hardware and complete-output qualification for each geometry.
 """
 
 from copy import deepcopy
+from dataclasses import dataclass, field
+from threading import Lock
+from weakref import ref
 
 
 def original_conditioning():
@@ -55,6 +58,61 @@ class _HalfSizeSourceEncoder:
         return self.vae.encode(smaller)
 
 
+class VFlashRemakeSourceCache:
+    """Let the owning execution graph cache one exact source video VAE encode."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "vae": ("VAE",),
+                "source": ("IMAGE",),
+                "half_size": ("BOOLEAN", {"default": False}),
+            }
+        }
+
+    RETURN_TYPES = ("VFLASH_REMAKE_SOURCE",)
+    FUNCTION = "run"
+    CATEGORY = "Vflash/Remake"
+
+    def run(self, vae, source, half_size=False):
+        if source.ndim != 4 or source.shape[0] <= 1 or source.shape[-1] < 3:
+            raise ValueError("Provide the normalized source video frames")
+        return (_SourceCache(ref(vae), ref(source), half_size),)
+
+
+@dataclass(eq=False)
+class _SourceCache:
+    vae: ref
+    source: ref
+    half_size: bool
+    lock: Lock = field(default_factory=Lock)
+    device: object = None
+    latent: object = None
+
+
+class _SourceEncoder:
+    def __init__(self, fallback, encoded):
+        self.fallback = fallback
+        self.encoded = encoded
+
+    def encode(self, pixels):
+        source = self.encoded.source()
+        # The original conditioner slices RGB and the requested frames. A distinct
+        # clip, a different range or a resized view must go through the native VAE.
+        if source is None or not pixels.is_set_to(source[..., :3]):
+            return self.fallback.encode(pixels)
+        # Fill at the native source call, after text encoding; cold requests keep
+        # their original model-loading order. Only the compact CPU copy survives.
+        with self.encoded.lock:
+            if self.encoded.latent is None:
+                latent = self.fallback.encode(pixels)
+                self.encoded.device = latent.device
+                self.encoded.latent = latent.detach().to(device="cpu", copy=True)
+                return latent
+            return self.encoded.latent.to(device=self.encoded.device, copy=True)
+
+
 class VFlashRemakeCanvas:
     @classmethod
     def INPUT_TYPES(cls):
@@ -69,6 +127,7 @@ class VFlashRemakeCanvas:
             {"default": False},
         )
         inputs["optional"]["reference_frames"] = ("STRING", {"default": ""})
+        inputs["optional"]["source_cache"] = ("VFLASH_REMAKE_SOURCE",)
         return inputs
 
     RETURN_TYPES = ("CONDITIONING", "LATENT")
@@ -76,7 +135,13 @@ class VFlashRemakeCanvas:
     FUNCTION = "run"
     CATEGORY = "Vflash/Remake"
 
-    def run(self, half_size_source_reference=False, reference_frames="", **inputs):
+    def run(
+        self,
+        half_size_source_reference=False,
+        reference_frames="",
+        source_cache=None,
+        **inputs,
+    ):
         slots = []
         if reference_frames:
             images = [
@@ -99,8 +164,16 @@ class VFlashRemakeCanvas:
                     or image.shape[1:3] != inputs["source"].shape[1:3]
                 ):
                     raise ValueError("A timed reference must match the source canvas and clock")
-        if half_size_source_reference:
-            inputs["vae"] = _HalfSizeSourceEncoder(inputs["vae"])
+        if half_size_source_reference or source_cache is not None:
+            vae = inputs["vae"]
+            encoder = _HalfSizeSourceEncoder(vae) if half_size_source_reference else vae
+            if (
+                source_cache is not None
+                and source_cache.vae() is vae
+                and source_cache.half_size == half_size_source_reference
+            ):
+                encoder = _SourceEncoder(encoder, source_cache)
+            inputs["vae"] = encoder
         if inputs.get("pins", "").strip():
             inputs["vae"] = _PinnedFrameEncoder(inputs["vae"])
         result = original_conditioning()().run(**inputs)

@@ -172,3 +172,86 @@ def test_selective_pins_reuse_only_the_chosen_full_frame_latents(monkeypatch):
     assert old["minimax_refs"][1]["latent"] == [0]
     with pytest.raises(ValueError, match="canvas"):
         canvas.VFlashRemakeCanvas().run(reference_frames="-,3,25", **args)
+
+
+@pytest.mark.parametrize("half", [False, True])
+def test_prepared_source_reuses_only_exact_normalized_frames_and_vae(monkeypatch, half):
+    torch = pytest.importorskip("torch")
+    from vflash.pipeline import remake_canvas as canvas
+
+    class Encoder:
+        def __init__(self):
+            self.calls = []
+
+        def encode(self, pixels):
+            self.calls.append(tuple(pixels.shape))
+            return pixels[..., 0].unsqueeze(0).unsqueeze(0).clone()
+
+    class Original:
+        def run(self, vae, source, ref_1, frames, **kwargs):
+            video = vae.encode(source[..., :3][:frames])
+            picture = vae.encode(ref_1[..., :3][:1])
+            return [
+                [
+                    None,
+                    {
+                        "minimax_refs": [
+                            {"kind": "video", "latent": video},
+                            {"kind": "image", "latent": picture},
+                        ]
+                    },
+                ]
+            ], {}
+
+    monkeypatch.setattr(canvas, "original_conditioning", lambda: Original)
+    native = Encoder()
+    source = torch.rand(6, 64, 64, 4)
+    image = source[:1]
+    (encoded,) = canvas.VFlashRemakeSourceCache().run(native, source, half_size=half)
+    assert native.calls == []
+
+    def render(clip=source, frames=6, vae=native, half_size=half):
+        result, _ = canvas.VFlashRemakeCanvas().run(
+            vae=vae,
+            source=clip,
+            ref_1=image,
+            frames=frames,
+            short_edge=64,
+            half_size_source_reference=half_size,
+            source_cache=encoded,
+        )
+        return result[0][1]["minimax_refs"][0]["latent"]
+
+    full_shape = (6, 32 if half else 64, 32 if half else 64, 3)
+    first = render()
+    reference = first.clone()
+    first.fill_(10)
+    torch.testing.assert_close(render(), reference, rtol=0, atol=0)
+    assert native.calls == [full_shape, (1, 64, 64, 3), (1, 64, 64, 3)]
+    assert not torch.equal(render(clip=source + 1), reference)
+    assert render(frames=5).shape[2] == 5
+    changed_vae = Encoder()
+    render(vae=changed_vae)
+    assert changed_vae.calls[0] == full_shape
+    render(half_size=not half)
+    assert native.calls[-2][1] != full_shape[1]
+
+
+def test_source_encoding_is_a_prompt_independent_graph_dependency(tmp_path, remake_request):
+    from vflash.pipeline.remake import remake_graph
+
+    def graph(request):
+        return remake_graph(request, input_directory=tmp_path, output_prefix="test/source")
+
+    original = graph(remake_request)
+    assert "27" not in original and "source_cache" not in original["11"]["inputs"]
+    request = replace(remake_request, reuse_source_encoding=True)
+    result = graph(request)
+    assert result["27"] == {
+        "class_type": "VFlashRemakeSourceCache",
+        "inputs": {"vae": ["5", 0], "source": ["8", 0], "half_size": False},
+    }
+    assert result["11"]["inputs"]["source_cache"] == ["27", 0]
+    assert result["27"] == graph(replace(request, prompt="A matte finish."))["27"]
+    with pytest.raises(ValueError):
+        replace(request, reuse_source_encoding=1)

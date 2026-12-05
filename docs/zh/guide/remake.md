@@ -9,7 +9,7 @@
 调用端安装 `remake-client` 扩展。按 [Viggle 固定版本说明](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md)单独配置本机 Comfy 环境，使用 ComfyUI 修订 `355cd6b14c92c19ac3188fe528e47a3f21ef5178`、所选模式的预合并 INT8 模型及原版 VAE，并在该环境注册 Vflash 条件节点。
 
 ```bash
-git clone --branch v0.31.2 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.32.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -149,3 +149,18 @@ print(result['artifact'], result['media'])
 ```
 
 用返回的 `artifact` 路径作为 [导出步骤](./source-window) 的第一个参数。若仍比源片多出若干帧，核对传入的是同一个窗口的 `window.json`，并对比导出文件的帧数和其中的 `content_frames`。
+
+## 在同一常驻通道反复修改一个镜头
+
+从首稿开始设置 `reuse_source_encoding=True`，后续各稿保持开启。把它们顺序提交给同一个自有 Comfy 进程，并启用节点输出缓存，例如 `--cache-classic`。准备好的源文件在相同路径保持内容不变。每一稿可以更换提示、按顺序传入的照片或种子，各自使用独立的执行目录。
+
+```python
+from dataclasses import replace
+
+first = replace(request, reuse_source_encoding=True)
+revision = replace(first, prompt="将同一件陶器改为蓝色釉面。")
+```
+
+首稿在原生条件编码顺序中完成源视频编码。后续各稿可以复用留在 CPU 上的原精度潜变量。源像素、VAE 实例和源参考尺寸模式须匹配。换源、缓存淘汰或重启后会重新编码。运行图拥有缓存并管理其回收。不同租户使用各自拥有的运行环境与输入。默认请求沿用原生条件编码。
+
+一张 RTX PRO 6000 上，三次 480 × 480、90 帧的有声改稿在常驻命中时耗时 16.5–16.6 秒，常规编码耗时 19.8–20.4 秒。配对成片的源参考和最终采样张量一致。即使两次都使用常规编码，最终 H.264 画面也可能有微小差异。计时起点是已经就绪的通道。

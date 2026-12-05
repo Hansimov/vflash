@@ -5,7 +5,7 @@ The existing H3 sampler injects clean regions at its visual condition timestep.
 This module neither detects regions nor composites decoded output pixels.
 """
 
-from vflash.pipeline.remake_canvas import VFlashRemakeCanvas
+from vflash.pipeline.remake_canvas import VFlashRemakeCanvas, VFlashRemakeSourceCache
 from vflash.pipeline.remake_text import VFlashRemakePreparedText
 
 
@@ -78,5 +78,6 @@ class VFlashRemakeSourceMask:
 NODE_CLASS_MAPPINGS = {
     "VFlashRemakeSourceMask": VFlashRemakeSourceMask,
     "VFlashRemakeCanvas": VFlashRemakeCanvas,
+    "VFlashRemakeSourceCache": VFlashRemakeSourceCache,
     "VFlashRemakePreparedText": VFlashRemakePreparedText,
 }
