@@ -9,7 +9,7 @@
 调用端安装 `remake-client` 扩展。按 [Viggle 固定版本说明](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md)单独配置本机 Comfy 环境，使用 ComfyUI 修订 `355cd6b14c92c19ac3188fe528e47a3f21ef5178`、所选模式的预合并 INT8 模型及原版 VAE，并在该环境注册 Vflash 条件节点。
 
 ```bash
-git clone --branch v0.33.0 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.34.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -180,3 +180,15 @@ take = replace(request, audio_condition=input_directory / "line.wav",
 ```
 
 需要单独交付上传的原声时，使用 `soundtrack="silent"` 输出画面，再按同一时间轴附上录音。需要解码模型音轨时使用 `soundtrack="preserve"`。每次修改使用独立执行目录。
+
+## 指定说话人 {#speaker-turns}
+
+当新录音改变了原来的台词或停顿，使用单独的唇形生成阶段。每个说话区间按输出视频毫秒计，位置为左上至右下的 0–1000 坐标。模型处理被选中的可见脸部，并复制已对齐的 AAC 音轨。多人同框时提供说话人的位置。没有可判别的目标时保留原帧。
+
+```python
+from vflash.media.recorded_speech import SpeakerTurn, deliver
+
+deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
+```
+
+使用 PyTorch、Diffusers、Transformers、OpenCV 和 safetensors。模型目录包含 MuseTalk 1.5 的 UNet 配置和 FP16 safetensors 权重、SD ft-mse VAE、Whisper Tiny 和 YuNet 2023mar。保留各原作者的模型许可。 [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)

@@ -1,4 +1,8 @@
-# 升级到 Vflash 0.33
+# 升级到 Vflash 0.34
+
+## 0.34.0
+
+新增可选录音口型阶段，可对已经渲染的镜头指定说话区间和脸部位置。 [Guide](../guide/remake#speaker-turns)
 
 ## 0.33.0
 

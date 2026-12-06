@@ -9,7 +9,7 @@ For a phone clip, screen recording or non-24-fps input, follow [prepare and fini
 Install the wheel’s `remake-client` extra for the caller. Provision the local Comfy runtime separately using [Viggle’s pinned setup](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md), ComfyUI revision `355cd6b14c92c19ac3188fe528e47a3f21ef5178`, the premerged INT8 model for the selected mode and its original VAEs. Register the Vflash conditioning nodes in that environment.
 
 ```bash
-git clone --branch v0.33.0 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.34.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -179,3 +179,15 @@ take = replace(request, audio_condition=input_directory / "line.wav",
 ```
 
 Choose `soundtrack="silent"` to skip model audio decoding when delivering the uploaded recording separately. Mux that recording on the same clock. Choose `soundtrack="preserve"` to decode the model’s sound. Use a fresh execution directory for each revision.
+
+## Select a visible speaker {#speaker-turns}
+
+When replacing existing words or pauses, run the optional visual speech pass. Times are output milliseconds. A position identifies the face on a 0–1000 grid from top left. The pass renders the selected face and copies the aligned AAC track. Give positions for multiple speakers. Frames without an identifiable target retain the input picture.
+
+```python
+from vflash.media.recorded_speech import SpeakerTurn, deliver
+
+deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
+```
+
+Install PyTorch, Diffusers, Transformers, OpenCV and safetensors. The model directory contains the MuseTalk 1.5 UNet config and FP16 safetensors, the SD ft-mse VAE, Whisper Tiny and the YuNet 2023mar detector. Retain the upstream model licenses. [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)

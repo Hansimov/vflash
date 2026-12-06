@@ -1,4 +1,8 @@
-# Upgrade to Vflash 0.33
+# Upgrade to Vflash 0.34
+
+## 0.34.0
+
+An optional recorded-speech pass applies an aligned voice to the selected face after rendering. [Guide](../guide/remake#speaker-turns)
 
 ## 0.33.0
 
