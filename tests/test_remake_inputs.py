@@ -309,3 +309,45 @@ def test_phone_reference_uses_display_orientation_and_requires_a_still(
             input_directory=tmp_path,
             output_prefix="animation",
         )
+
+
+def test_recorded_audio_conditions_picture_only_output(tmp_path, remake_request):
+    import wave
+
+    recording = tmp_path / "voice.wav"
+    with wave.open(str(recording), "wb") as wav:
+        wav.setparams((1, 2, 32000, 0, "NONE", "not compressed"))
+        wav.writeframes(bytes(64000))
+    request = replace(remake_request, audio_condition=recording, soundtrack="silent")
+    graph = remake_graph(request, input_directory=tmp_path, output_prefix="speech")
+    assert graph["35"] == {"class_type": "LoadAudio", "inputs": {"audio": "voice.wav"}}
+    assert graph["11"]["inputs"]["audio"] == ["35", 0]
+    assert "18" not in graph and "audio" not in graph["19"]["inputs"]
+    from vflash.pipeline.remake_execution import _input_identities
+
+    assert _input_identities(request)[-1]["path"] == str(recording)
+    with pytest.raises(ValueError, match="no recorded performance"):
+        remake_graph(
+            replace(request, audio_condition="source"),
+            input_directory=tmp_path,
+            output_prefix="speech",
+        )
+
+
+def test_observed_action_points_use_their_own_shot_and_clock(remake_request, tmp_path):
+    from vflash.pipeline.remake import RemakeMotionCue
+
+    prompt = (
+        "detailed_description:\n[Shot 1] A wide view.\n[Shot 2] The hand returns."
+        "\n\noverall_soundscape:\nRoom sound."
+    )
+    cues = (
+        RemakeMotionCue(48, "Fingertips reach the rim.", shot=2),
+        RemakeMotionCue(6, "The hand enters at screen left."),
+    )
+    request = replace(remake_request, prompt=prompt, motion_cues=cues)
+    graph = remake_graph(request, input_directory=tmp_path, output_prefix="motion")
+    actual = graph["11"]["inputs"]["prompt"]
+    assert actual.index("00:00.250") < actual.index("[Shot 2]") < actual.index("00:02.000")
+    with pytest.raises(ValueError, match="observations"):
+        replace(request, motion_cues=(RemakeMotionCue(request.frames, "Too late."),))

@@ -1,4 +1,8 @@
-# Upgrade to Vflash 0.32
+# Upgrade to Vflash 0.33
+
+## 0.33.0
+
+Bind filmed motion by frame and supply a recorded voice to the source editor. The model can use this voice while exporting picture only. [Run a recorded performance](../guide/remake#recorded-performance)
 
 ## 0.32.0
 

@@ -9,7 +9,7 @@ For a phone clip, screen recording or non-24-fps input, follow [prepare and fini
 Install the wheel’s `remake-client` extra for the caller. Provision the local Comfy runtime separately using [Viggle’s pinned setup](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md), ComfyUI revision `355cd6b14c92c19ac3188fe528e47a3f21ef5178`, the premerged INT8 model for the selected mode and its original VAEs. Register the Vflash conditioning nodes in that environment.
 
 ```bash
-git clone --branch v0.32.0 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.33.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -163,3 +163,19 @@ revision = replace(first, prompt="Give the same ceramic surface a blue glaze.")
 The first call encodes the source at its normal position in the conditioner. Subsequent calls can reuse the CPU copy in the VAE’s original dtype. Source pixels, VAE instance and full- or half-size mode must match. A different source, an evicted graph entry or a new server needs a fresh encode. The cache belongs to the runner's graph and ends with it. Keep each tenant's inputs and cache within its owned runtime. The default request continues to use ordinary conditioning.
 
 On a single RTX PRO 6000, three warm 90-frame, 480 × 480 edits with sound took 16.5–16.6 s with source reuse and 19.8–20.4 s with ordinary encoding. The source and final sampler tensors matched in the paired renders. Repeated H.264 exports from the same decoded frames can vary. Compare model tensors separately when checking exact reuse. These timings cover an already running lane.
+
+## Edit filmed motion and recorded speech {#recorded-performance}
+
+Identify the visible speaker in the shot description. Give each observed movement a zero-based frame on this window’s 24 fps clock. Put a mono or stereo PCM WAV in the runner’s input directory, aligned to the start of the window. Use `audio_condition="source"` when the source video already contains the aligned recording.
+
+```python
+from dataclasses import replace
+from vflash.pipeline.remake import RemakeMotionCue
+
+take = replace(request, audio_condition=input_directory / "line.wav",
+               soundtrack="silent", reuse_source_encoding=True,
+               motion_cues=(RemakeMotionCue(24, "Her right hand touches the cup."),
+                            RemakeMotionCue(48, "She lifts the cup to chest height.")))
+```
+
+Choose `soundtrack="silent"` to skip model audio decoding when delivering the uploaded recording separately. Mux that recording on the same clock. Choose `soundtrack="preserve"` to decode the model’s sound. Use a fresh execution directory for each revision.

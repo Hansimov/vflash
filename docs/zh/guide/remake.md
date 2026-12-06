@@ -9,7 +9,7 @@
 调用端安装 `remake-client` 扩展。按 [Viggle 固定版本说明](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md)单独配置本机 Comfy 环境，使用 ComfyUI 修订 `355cd6b14c92c19ac3188fe528e47a3f21ef5178`、所选模式的预合并 INT8 模型及原版 VAE，并在该环境注册 Vflash 条件节点。
 
 ```bash
-git clone --branch v0.32.0 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.33.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -164,3 +164,19 @@ revision = replace(first, prompt="将同一件陶器改为蓝色釉面。")
 首稿在原生条件编码顺序中完成源视频编码。后续各稿可以复用留在 CPU 上的原精度潜变量。源像素、VAE 实例和源参考尺寸模式须匹配。换源、缓存淘汰或重启后会重新编码。运行图拥有缓存并管理其回收。不同租户使用各自拥有的运行环境与输入。默认请求沿用原生条件编码。
 
 一张 RTX PRO 6000 上，三次 480 × 480、90 帧的有声改稿在常驻命中时耗时 16.5–16.6 秒，常规编码耗时 19.8–20.4 秒。配对成片的源参考和最终采样张量一致。同一组解码后的帧多次导出为 H.264，结果也可能有细微差异。检验源编码是否精确复用时，可单独比较模型张量。计时起点是已经就绪的通道。
+
+## 源动作与指定录音 {#recorded-performance}
+
+在结构化提示词的对应镜头内指定可见人物和动作。每个动作时点使用当前窗口的 24 fps 帧序号，从零开始。说话人按上传录音开口时，把录音放在运行器的输入目录，使用从窗口开头计时的单声道或立体声 PCM WAV。录音已对齐在源视频内时，可使用 `audio_condition="source"`。
+
+```python
+from dataclasses import replace
+from vflash.pipeline.remake import RemakeMotionCue
+
+take = replace(request, audio_condition=input_directory / "line.wav",
+               soundtrack="silent", reuse_source_encoding=True,
+               motion_cues=(RemakeMotionCue(24, "Her right hand touches the cup."),
+                            RemakeMotionCue(48, "She lifts the cup to chest height.")))
+```
+
+需要单独交付上传的原声时，使用 `soundtrack="silent"` 输出画面，再按同一时间轴附上录音。需要解码模型音轨时使用 `soundtrack="preserve"`。每次修改使用独立执行目录。

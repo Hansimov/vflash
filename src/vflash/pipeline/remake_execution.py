@@ -141,6 +141,8 @@ def _identity(path):
 
 def _input_identities(request):
     paths = [request.source, *(ref.path for ref in request.references)]
+    if isinstance(request.audio_condition, Path):
+        paths.append(request.audio_condition)
     if request.prefix:
         paths.append(request.prefix.take)
     if request.source_mask:

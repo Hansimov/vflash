@@ -6,6 +6,7 @@ The original H3 FL2VA premerged INT8 models remain separate from Pika/Larry reci
 """
 
 import re
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -64,6 +65,47 @@ class RemakePrefix:
 
 
 @dataclass(frozen=True)
+class RemakeMotionCue:
+    """An observed performance at an exact 24 fps frame of this source window."""
+
+    frame: int
+    description: str
+    shot: int = 1
+
+
+def _timed_prompt(prompt, cues):
+    if not cues:
+        return prompt
+    header, sep, rest = prompt.partition("detailed_description:")
+    description, end, tail = rest.partition("overall_soundscape:")
+    if not sep or not end:
+        raise ValueError("Timed motion requires a structured source-edit description")
+    shots = list(re.finditer(r"\[Shot (\d+)\]", description))
+    sections = {int(match[1]): match for match in shots}
+    if len(sections) != len(shots) or any(cue.shot not in sections for cue in cues):
+        raise ValueError("Bind each timed motion cue to a distinct existing shot section")
+    for index in range(len(shots) - 1, -1, -1):
+        shot = int(shots[index][1])
+        selected = sorted((cue for cue in cues if cue.shot == shot), key=lambda cue: cue.frame)
+        if selected:
+            position = shots[index + 1].start() if index + 1 < len(shots) else len(description)
+            lines = []
+            for cue in selected:
+                seconds = cue.frame / 24
+                lines.append(
+                    f"{int(seconds // 60):02}:{seconds % 60:06.3f}: {cue.description.strip()}"
+                )
+            description = (
+                description[:position].rstrip()
+                + "\n"
+                + "\n".join(lines)
+                + "\n\n"
+                + description[position:]
+            )
+    return header + sep + description + end + tail
+
+
+@dataclass(frozen=True)
 class RemakeRequest:
     source: Path
     prompt: str
@@ -82,12 +124,21 @@ class RemakeRequest:
     half_size_source_reference: bool = False
     keyframe_until: float = 0.9
     reuse_source_encoding: bool = False
+    # Independent of whether to decode a soundtrack in the returned model clip.
+    # "source" uses the prepared video clock; a WAV starts at frame zero.
+    audio_condition: Path | Literal["source"] | None = None
+    motion_cues: tuple[RemakeMotionCue, ...] = ()
 
     def __post_init__(self):
         if (
             (
                 self.prepared_text is not None
                 and not isinstance(self.prepared_text, PreparedRemakeText)
+            )
+            or (
+                self.audio_condition is not None
+                and self.audio_condition != "source"
+                and not isinstance(self.audio_condition, Path)
             )
             or type(self.reuse_source_encoding) is not bool
             or not isinstance(self.source, Path)
@@ -110,6 +161,29 @@ class RemakeRequest:
             or any(not isinstance(ref, RemakeReference) for ref in self.references)
         ):
             raise ValueError("An explicit bounded original Remake request is required")
+        if (
+            not isinstance(self.motion_cues, tuple)
+            or len(self.motion_cues) > 64
+            or any(
+                not isinstance(c, RemakeMotionCue)
+                or type(c.frame) is not int
+                or not 0 <= c.frame < self.frames
+                or type(c.shot) is not int
+                or c.shot < 1
+                or not isinstance(c.description, str)
+                or not c.description.strip()
+                or len(c.description) > 480
+                or "\n" in c.description
+                or re.search(
+                    r"<(?:Picture|Video|Audio|Subject) \d+>|\[Shot \d+\]", c.description
+                )
+                for c in self.motion_cues
+            )
+            or len({(c.shot, c.frame) for c in self.motion_cues}) != len(self.motion_cues)
+        ):
+            raise ValueError(
+                "Use bounded, distinct motion observations on the source window clock"
+            )
         for ref in self.references:
             ref.__post_init__()
         pins = [ref.frame for ref in self.references if ref.frame is not None]
@@ -192,17 +266,18 @@ def remake_graph(
     source_name = owned(request.source, True)
 
     def clock(path, interval=None):
-        video, _ = probe_normalized_video(path, cancel_check, history_interval=interval)
+        video, audio = probe_normalized_video(path, cancel_check, history_interval=interval)
         if (video["width"], video["height"]) != (request.width, request.height):
             raise ValueError("Prepared source/history must match the declared canvas")
-        return int(video["nb_frames"])
+        return int(video["nb_frames"]), bool(audio)
 
-    if clock(request.source) != request.frames:
+    source_frames, has_audio = clock(request.source)
+    if source_frames != request.frames:
         raise ValueError("Prepared source must contain every declared model frame")
     if request.prefix:
         owned(request.prefix.take, True)
         interval = (request.prefix.start, request.prefix.frames)
-        if clock(request.prefix.take, interval) < sum(interval):
+        if clock(request.prefix.take, interval)[0] < sum(interval):
             raise ValueError("The generated take does not cover its complete history interval")
     from PIL import Image
 
@@ -235,12 +310,13 @@ def remake_graph(
     def node(kind, **inputs):
         return {"class_type": kind, "inputs": inputs}
 
+    prompt = _timed_prompt(request.prompt, request.motion_cues)
     conditioning = dict(
         clip=["4", 0],
         vae=["5", 0],
         audio_vae=["6", 0],
         source=["8", 0],
-        prompt=request.prompt,
+        prompt=prompt,
         frames=request.frames,
         short_edge=min(request.width, request.height),
         pins=", ".join(str(ref.frame) for ref in request.references if ref.frame is not None),
@@ -253,7 +329,33 @@ def remake_graph(
         conditioning["reference_frames"] = ",".join(
             "-" if ref.frame is None else str(ref.frame) for ref in request.references
         )
-    if request.soundtrack == "preserve":
+    audio_file = None
+    if isinstance(request.audio_condition, Path):
+        path = request.audio_condition
+        if (
+            path.is_symlink()
+            or not path.resolve(strict=True).is_relative_to(directory)
+            or not path.is_file()
+            or path.suffix.lower() != ".wav"
+            or not 0 < path.stat().st_size <= 128 * 1024**2
+        ):
+            raise ValueError("Use a bounded PCM WAV in the owned input directory")
+        try:
+            with wave.open(str(path), "rb") as recording:
+                if (
+                    recording.getnchannels() not in (1, 2)
+                    or recording.getnframes() < 1
+                    or not 8000 <= recording.getframerate() <= 192000
+                    or recording.getsampwidth() not in (1, 2, 3, 4)
+                ):
+                    raise ValueError("Use mono or stereo PCM for the recorded performance")
+        except (wave.Error, EOFError) as exc:
+            raise ValueError("The recorded performance must be a readable PCM WAV") from exc
+        audio_file = path.resolve().relative_to(directory).as_posix()
+        conditioning["audio"] = ["35", 0]
+    elif request.soundtrack == "preserve" or request.audio_condition == "source":
+        if request.audio_condition == "source" and not has_audio:
+            raise ValueError("The selected source has no recorded performance")
         conditioning["audio"] = ["8", 1]
     graph = {
         "1": node(
@@ -302,6 +404,8 @@ def remake_graph(
             codec="h264",
         ),
     }
+    if audio_file is not None:
+        graph["35"] = node("LoadAudio", audio=audio_file)
     if request.reuse_source_encoding:
         graph["27"] = node(
             "VFlashRemakeSourceCache",
@@ -318,7 +422,7 @@ def remake_graph(
             file=owned_text(request.prepared_text.path, directory),
             sha256=request.prepared_text.sha256,
             segments=segment_digest(
-                text_segments(request.prompt, request.frames, len(request.references))
+                text_segments(prompt, request.frames, len(request.references))
             ),
         )
     if request.distillation == "fl2v-v1.2-4step":
