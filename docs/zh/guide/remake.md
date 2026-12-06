@@ -192,3 +192,10 @@ deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
 ```
 
 使用 PyTorch、Diffusers、Transformers、OpenCV 和 safetensors。模型目录包含 MuseTalk 1.5 的 UNet 配置和 FP16 safetensors 权重、SD ft-mse VAE、Whisper Tiny 和 YuNet 2023mar。保留各原作者的模型许可。 [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+
+从上游模型库取下列固定版本。下载发行附件中的准备脚本，传入三个本地模型目录和检测器，得到可交给 `deliver` 的模型目录。转换在 CPU 上执行，需安装 PyTorch 和 safetensors。 [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.34.0/prepare_recorded_speech.py)
+
+```bash
+python prepare_recorded_speech.py --musetalk ./MuseTalk --vae ./sd-vae-ft-mse \
+  --whisper ./whisper-tiny --detector ./face_detection_yunet_2023mar.onnx --output ./speech-models
+```

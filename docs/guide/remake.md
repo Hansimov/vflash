@@ -191,3 +191,10 @@ deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
 ```
 
 Install PyTorch, Diffusers, Transformers, OpenCV and safetensors. The model directory contains the MuseTalk 1.5 UNet config and FP16 safetensors, the SD ft-mse VAE, Whisper Tiny and the YuNet 2023mar detector. Retain the upstream model licenses. [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+
+Download these upstream revisions. Run the preparation example with the three local model directories and the detector to create the directory accepted by `deliver`. Conversion runs on the CPU and needs PyTorch and safetensors. [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.34.0/prepare_recorded_speech.py)
+
+```bash
+python prepare_recorded_speech.py --musetalk ./MuseTalk --vae ./sd-vae-ft-mse \
+  --whisper ./whisper-tiny --detector ./face_detection_yunet_2023mar.onnx --output ./speech-models
+```
