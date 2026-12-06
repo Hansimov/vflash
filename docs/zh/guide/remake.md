@@ -4,6 +4,27 @@
 
 录屏、手机实拍或非 24 fps 素材可直接按[准备源片与导出成片](./source-window)处理。保存准备凭据，编辑完成后用它移除模型补帧和画布补边。
 
+## 将已解析的编辑交给引擎 {#prepared-edit}
+
+先选定源片区间和编辑方式，再创建 `RemakeRequest`。把这些选择、源片窗口回执和成片一起保存。上层应用根据创作说明自动选路后，也可以按下表传入结果。
+
+| 创作用途 | 引擎输入 |
+| --- | --- |
+| 用原片引导场景修改 | 设置 `mode="edit"`，传入归一化的源片窗口和修改描述，从这个窗口导出一帧。用 `RemakeReference(path)` 参考外观，需要固定开场姿态时再指定 `frame=0`。 |
+| 参考商品材质或人物外观 | 传入不带帧号的 `RemakeReference`，提示词按元组中的顺序指认图片。已准备好的主体替换使用 `mode="swap"`。 |
+| 在指定时刻使用已编辑图片 | 传入 `RemakeReference(path, frame=n)`，帧号使用归一化窗口的时钟。每个窗口合计最多四张图片。 |
+| 跟随原片动作 | 先写带分镜编号的 H3 结构化编辑提示，再把源片中的动作和时刻写为 `RemakeMotionCue`，帧号同样从当前窗口首帧零开始计算。 |
+| 剧本、转录稿或仅供分析的图片 | 根据观察写提示词，调用时只传入选作模型条件的素材。 |
+| 保留原声或替换对白 | 成片合成沿用源片窗口的音频时钟。上传新台词时参见[录音与动作](#recorded-performance)和[说话人区间](#speaker-turns)。 |
+
+用[已归一化的源窗口和回执](./source-window)导出首帧。
+
+```bash
+python -m vflash.media.remake_footage frames prepared/window.mp4 pins --receipt prepared/window.json --frames 0
+```
+
+解码交付文件，按源片窗口回执核对画面帧数和声轨。修改提示词或素材绑定时，使用新的执行目录。
+
 ## 准备执行环境
 
 调用端安装 `remake-client` 扩展。按 [Viggle 固定版本说明](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md)单独配置本机 Comfy 环境，使用 ComfyUI 修订 `355cd6b14c92c19ac3188fe528e47a3f21ef5178`、所选模式的预合并 INT8 模型及原版 VAE，并在该环境注册 Vflash 条件节点。

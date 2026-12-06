@@ -4,6 +4,27 @@ Use Remake when an existing shot supplies the action and timing. Prepare an `edi
 
 For a phone clip, screen recording or non-24-fps input, follow [prepare and finish footage](./source-window). Keep the preparation receipt to remove model padding after the edit.
 
+## Pass a prepared edit to the engine {#prepared-edit}
+
+Choose the source interval and the edit mode before creating a `RemakeRequest`. Keep a copy of the decisions and the source-window receipt alongside the result. These bindings also work when a planner chose the edit from a brief.
+
+| Creative input | Native binding |
+| --- | --- |
+| Scene change guided by the original clip | Use `mode="edit"`, the normalized source window, a prompt describing the change, and a still exported from that window. Use `RemakeReference(path)` for appearance or `frame=0` to pin the opening pose. |
+| Product finish or character appearance | Supply an unpinned `RemakeReference`. Refer to the pictures in tuple order in the prompt. Use `mode="swap"` for a prepared replacement. |
+| Edited picture at a specific instant | Supply `RemakeReference(path, frame=n)` on the normalized window clock. A window accepts up to four pictures in total. |
+| Action that must follow the source | Write the structured H3 editing prompt with its numbered shots. Convert source observations into `RemakeMotionCue` values on the same clock. Frame zero is the start of this window. |
+| Brief, transcript or analysis-only picture | Use its observations to write the prompt. Send only materials selected for model conditioning in the request. |
+| Original sound or new dialogue | Keep the source/window audio clock through finishing. For an uploaded line, follow [recorded performance](#recorded-performance) and [speaker turns](#speaker-turns). |
+
+Export the source pin using the [normalized footage and its receipt](./source-window).
+
+```bash
+python -m vflash.media.remake_footage frames prepared/window.mp4 pins --receipt prepared/window.json --frames 0
+```
+
+Decode the finished file and check both its picture count and soundtrack against the source-window receipt. Use a new execution directory for a changed prompt or media binding.
+
 ## Prepare the environment
 
 Install the wheel’s `remake-client` extra for the caller. Provision the local Comfy runtime separately using [Viggle’s pinned setup](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md), ComfyUI revision `355cd6b14c92c19ac3188fe528e47a3f21ef5178`, the premerged INT8 model for the selected mode and its original VAEs. Register the Vflash conditioning nodes in that environment.

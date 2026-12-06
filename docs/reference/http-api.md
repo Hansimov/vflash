@@ -2,6 +2,8 @@
 
 The service accepts a relative bundle name and returns safetensors with video and audio latents. Configure its profile at startup. Query the running server’s `/openapi.json` for its exact schema.
 
+For an edited MP4 with source-aligned motion, pictures or a recorded voice, use the [source window and Remake workflow](../guide/remake#prepared-edit). The HTTP denoiser returns latent tensors for its selected inference profile.
+
 ## Submit and fetch
 
 | Endpoint | Successful response |
