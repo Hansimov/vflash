@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vflash"
-version = "0.35.0"
+version = "0.35.1"
 description = "A hardware-specialized MiniMax H3 inference engine with explicit GPU profiles"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -64,7 +64,16 @@ packages = ["src/vflash"]
 allow-direct-references = true
 
 [tool.hatch.build]
-include = ["src/vflash/**/*.py", "src/vflash/data/*.json"]
+include = ["src/vflash/**/*.py", "src/vflash/data/*.json", "src/vflash/data/*-LICENSE.txt"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "src/vflash/**/*.py",
+  "src/vflash/data/*.json",
+  "src/vflash/data/*-LICENSE.txt",
+  "scripts/prepare_recorded_speech.py",
+  "scripts/remake_example.py",
+]
 
 [tool.pytest.ini_options]
 addopts = "-q"

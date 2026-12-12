@@ -48,8 +48,12 @@ jobs:
           fi
           ffmpeg -version
           ffprobe -version
-      - run: python -m pip install -e '.[dev,server,restoration]'
+      - run: python -m pip install build -e '.[dev,server,restoration]'
       - run: pre-commit run --all-files
+      - name: Compare the source archive and its wheel with the checkout
+        run: |
+          python -m build
+          python scripts/check_distribution.py dist
       - run: pytest
       - name: Install CPU tensor runtime
         if: steps.tensor-scope.outputs.required == 'true'

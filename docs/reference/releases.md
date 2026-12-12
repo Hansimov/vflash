@@ -1,5 +1,9 @@
 # Upgrade to Vflash 0.35
 
+## 0.35.1
+
+Use 0.35.1 to install Veda. The 0.35.0 source archive and its wheel omitted the SageAttention 1.0.6 license that the installer reads. This patch restores the file, includes the example scripts in the source archive and preserves the 0.35.0 inference code.
+
 ## 0.35.0
 
 Give the Larry pass its own text in a prepared Pika text or first-frame request. Existing requests continue to reuse the picture prompt. [Soundtrack example](../guide/pika-flex#soundtrack-prompt)
