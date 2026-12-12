@@ -128,6 +128,37 @@ The [upstream prompt guide](https://huggingface.co/Viggle/Viggle-Remake/blob/mai
 
 <span id="extended-canvas-preview" aria-hidden="true"></span>
 
+## Inspect a complete example {#motion-example}
+
+From a checkout of this repository, install the Remake client and put FFmpeg and FFprobe on your path. The [example script](https://github.com/Hansimov/vflash/blob/main/scripts/remake_example.py) creates a moving red square and a 440 Hz tone locally. Preparation builds the actual inference graph on CPU. It does not contact a model server.
+
+```bash
+python -m pip install ".[remake-client]"
+python scripts/remake_example.py prepare motion
+python scripts/remake_example.py inspect motion
+```
+
+Open `motion/input/window.mp4` beside the three gold targets. The source clock is 24 fps. Frames 0, 35 and 71 are the first, middle and last edited pictures. The 480 × 480 model window contains 72 visible frames followed by 18 repeated frames. Seed 42 stays fixed. The model receives no audio condition and returns silent video. Delivery restores the prepared tone.
+
+For inference, point a dedicated local Remake runtime at `motion/input` and `motion/output`. The following call runs inside the application that owns its endpoint and stop callback. Use a fresh directory per execution.
+
+```python
+from pathlib import Path
+from scripts.remake_example import run
+from vflash.pipeline.remake_execution import LocalRemakeRuntime
+
+run(Path("motion"), runtime=LocalRemakeRuntime(runtime_owner.endpoint),
+    stop_runtime=runtime_owner.stop_and_confirm)
+```
+
+After completion you can shut down the runtime. Keep all files in place. Recover offline to a new MP4, including after the caller lost the completed result.
+
+```bash
+python scripts/remake_example.py recover motion --output gold.mp4
+```
+
+Check for 72 frames and one audio track. Changing the source, pictures, prompt or model artifact invalidates recovery. If completion is uncertain, the owner must reconcile the recorded submission ID. The recovery command never submits work.
+
 ## Run once and recover
 
 Place the preceding guide’s `prepared/window.mp4` and `prepared/window.json` in the Comfy input directory. Edit the opening frame on that same canvas and save it there as `edited-opening.png`. Put the six-section H3 editing prompt in `prompt.txt` in your working directory. This product edit reads its frame count, canvas and soundtrack directly from the preparation receipt.

@@ -129,6 +129,37 @@ references = tuple(
 
 <span id="extended-canvas-preview" aria-hidden="true"></span>
 
+## 从零检查一个完整示例 {#motion-example}
+
+在项目源码根目录安装 Remake 客户端，确保环境里有 FFmpeg 和 FFprobe。[示例脚本](https://github.com/Hansimov/vflash/blob/main/scripts/remake_example.py)在本机制作移动的红色方块和 440 Hz 纯音。准备阶段用 CPU 构建实际推理图，无需启动模型服务器。
+
+```bash
+python -m pip install ".[remake-client]"
+python scripts/remake_example.py prepare motion
+python scripts/remake_example.py inspect motion
+```
+
+将 `motion/input/window.mp4` 与三张金色方块目标图并排查看。时钟为每秒 24 帧，图片按输入顺序对应第 0、35、71 帧。480 × 480 的模型窗口包含 72 帧正片和 18 帧重复尾画面。种子固定为 42。模型不使用音频条件，输出无声。交付阶段从准备好的源片恢复原声。
+
+实际生成时，将独占的本地 Remake 运行实例的输入和输出目录设为 `motion/input` 和 `motion/output`。以下代码由拥有该实例、能确认停止的应用调用。每次独立生成使用新目录。
+
+```python
+from pathlib import Path
+from scripts.remake_example import run
+from vflash.pipeline.remake_execution import LocalRemakeRuntime
+
+run(Path("motion"), runtime=LocalRemakeRuntime(runtime_owner.endpoint),
+    stop_runtime=runtime_owner.stop_and_confirm)
+```
+
+生成完成后可关闭运行实例。保留全部原始文件和目录。即使调用方未收到完成回包，也可从已完成记录离线恢复到新文件。
+
+```bash
+python scripts/remake_example.py recover motion --output gold.mp4
+```
+
+核对输出有 72 帧和一条音轨。源片、目标图、提示或模型输出变化都会使恢复失效。若完成状态未定，原调用方须先核对已记录的提交编号。恢复命令不会发起推理。
+
 ## 执行与恢复
 
 把上一页的 `prepared/window.mp4` 和 `prepared/window.json` 放入 Comfy 的输入目录。在同一画布上制作首帧的目标图 `edited-opening.png`，将六段式 H3 编辑提示词保存为当前目录的 `prompt.txt`。下面的商品编辑会从准备凭据读取模型需要的帧数、画布和音轨。

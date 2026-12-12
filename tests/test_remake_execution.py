@@ -110,7 +110,23 @@ def model_server(media, *, mode="complete"):
             directory = outputs / prefix
             directory.mkdir()
             result = directory / "video_00001_.mp4"
-            shutil.copyfile(request.source, result)
+            if mode == "silent_copy":
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-i",
+                        str(request.source),
+                        "-an",
+                        "-c:v",
+                        "copy",
+                        str(result),
+                    ],
+                    check=True,
+                )
+            else:
+                shutil.copyfile(request.source, result)
             entry = {
                 "status": {"status_str": "success"},
                 "outputs": {
@@ -425,3 +441,41 @@ def test_average_rate_cannot_hide_a_displaced_presentation_frame(tmp_path):
     assert probe_normalized_video(source)[0]["nb_frames"] == "96"
     with pytest.raises(ValueError, match="presentation timestamps"):
         probe_normalized_video(jitter)
+
+
+def test_three_second_example_recovers_offline_and_binds_the_actual_files(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import remake_example as demo
+
+    root = tmp_path / "example"
+    demo.prepare(root)
+    info = demo.inspect(root)
+    assert info["pictures"] == [[f"gold-{n}.png", n] for n in (0, 35, 71)]
+    assert (info["visible_frames"], info["model_frames"], info["padding"]) == (72, 90, 18)
+    request, paths, _ = demo.example(root)
+    media = request, paths["input_directory"], paths["output_directory"]
+    with model_server(media, mode="silent_copy") as (runtime, stop, state):
+        result = demo.run(root, runtime=runtime, stop_runtime=stop)
+        assert len(state["posts"]) == 1 and not result["media"]["has_audio"]
+        graph = state["posts"][0]["prompt"]
+        assert graph["11"]["inputs"]["pins"] == "0, 35, 71"
+        assert "audio" not in graph["11"]["inputs"]
+    delivery = root / "delivered.mp4"
+    demo.recover(root, delivery)
+    from vflash.media.probe import probe_normalized_video
+
+    video, audio = probe_normalized_video(delivery)
+    assert int(video["nb_frames"]) == 72 and audio
+    with pytest.raises(FileExistsError):
+        demo.prepare(root)
+    with pytest.raises(ValueError, match="new MP4"):
+        demo.recover(root, delivery)
+    for source in (request.references[1].path, request.source):
+        original = source.read_bytes()
+        source.write_bytes(original + b"x")
+        with pytest.raises((ValueError, RemakeExecutionError)):
+            demo.recover(root, root / "other.mp4")
+        source.write_bytes(original)
+    assert not (root / "other.mp4").exists()
