@@ -38,6 +38,7 @@ def test_actual_session_counts_freezes_picture_and_restores_owners(
     staged_text,
     qad=False,
     duration=5,
+    audio_prompt=None,
 ):
     torch = pytest.importorskip("torch")
     from PIL import Image
@@ -82,6 +83,8 @@ def test_actual_session_counts_freezes_picture_and_restores_owners(
 
     model = Model().eval()
 
+    encoded_prompts = []
+
     class Pipe:
         _min_duration = 5.0
         transformer = model
@@ -89,8 +92,12 @@ def test_actual_session_counts_freezes_picture_and_restores_owners(
         audio_scheduler = Scheduler()
         fixed = None
 
-        def encode_prompt(self, *_args, **_kwargs):
-            return torch.zeros(1, 3, 5120), torch.ones(3, dtype=torch.long)
+        def encode_prompt(self, text, *, images):
+            assert (images is None) == (mode == "t2va")
+            encoded_prompts.append(text)
+            return torch.full((1, 3, 5120), len(encoded_prompts)), torch.ones(
+                3, dtype=torch.long
+            )
 
         def encode_keyframes(self, *_args, **_kwargs):
             return torch.zeros(1, 96)
@@ -108,7 +115,11 @@ def test_actual_session_counts_freezes_picture_and_restores_owners(
                 kwargs["num_inference_steps"],
             )
             assert kwargs["num_frames"] == (107 if duration == 4 else 124)
-            self.encode_prompt(kwargs["prompt"])
+            assert kwargs["prompt"] == (audio_prompt or request.prompt)
+            embeddings, _ = self.encode_prompt(kwargs["prompt"])
+            assert torch.all(embeddings == len(encoded_prompts))
+            with pytest.raises(ValueError, match="soundtrack"):
+                self.encode_prompt("Unrelated text.")
             rows = _pack_video(self.fixed)[0]
             if kwargs["image"] is not None:
                 self.encode_keyframes([kwargs["image"]])
@@ -150,6 +161,7 @@ def test_actual_session_counts_freezes_picture_and_restores_owners(
     def sample(wrapper, cond, **_):
         frames = 32 if duration == 4 else 37
         assert cond["geometry"].num_latent_frames == frames
+        assert torch.all(cond["prompt_embeds"] == 1)
         for _ in range(6):
             wrapper()
         return torch.zeros(1, frames, 24, 2, 2), torch.zeros(1, 414, 32)
@@ -242,20 +254,26 @@ def test_actual_session_counts_freezes_picture_and_restores_owners(
     )
     if fail_audio and steps:
         with pytest.raises(RuntimeError, match="fixture audio failure"):
-            session.generate(request, tmp_path / "out", recipe=recipe)
+            session.generate(
+                request, tmp_path / "out", recipe=recipe, audio_prompt=audio_prompt
+            )
     else:
         result = session.generate(
             request,
             tmp_path / "out",
             recipe=recipe,
             on_progress=lambda *args: events.append(args),
+            audio_prompt=audio_prompt,
         )
         assert result["actual_forwards"] == 6 + steps
         if qad:
             assert result["execution"]["visual_weights"]["restored"]
             assert result["weight_format"] == "nvfp4-qad-merged"
         assert result["recipe"] == recipe.identity and result["video_preserved_during_audio"]
-        assert result["conditioning"]["prompt_calls"] == 1
+        distinct = audio_prompt is not None and audio_prompt != request.prompt
+        assert result["conditioning"]["prompt_calls"] == 1 + int(distinct)
+        assert result["conditioning"]["distinct_audio_prompt"] is distinct
+        assert encoded_prompts == [request.prompt] + ([audio_prompt] if distinct else [])
         assert result["conditioning"]["prompt_reuses"] == int(steps > 0)
         assert len(events) == 11 + steps
         assert result["conditioning"]["text_residency"]["applied"] is staged_text
@@ -356,3 +374,46 @@ def test_qad_requires_explicit_assets_without_changing_original_recipe_identity(
     session = PikaAVSession(NS(), None, None, sampling=None)
     with pytest.raises(ValueError, match="explicit resident visual weights"):
         session.generate(VideoRequest("A scene."), None, recipe=recipe)
+
+
+@pytest.mark.parametrize("mode", ["t2va", "i2va"])
+@pytest.mark.parametrize("audio_prompt", ["The paper rustles.", "A paper shape unfolds."])
+@pytest.mark.parametrize("staged_text", [False, True])
+@pytest.mark.parametrize("fail_audio", [False, True])
+def test_optional_soundtrack_uses_its_own_words_and_same_image(
+    tmp_path, monkeypatch, mode, audio_prompt, staged_text, fail_audio
+):
+    test_actual_session_counts_freezes_picture_and_restores_owners(
+        tmp_path,
+        monkeypatch,
+        mode,
+        10,
+        fail_audio,
+        1,
+        staged_text,
+        audio_prompt=audio_prompt,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", " ", 7, "x" * 65537, "<Picture 1>", "<Video 1>"],
+    ids=["empty", "space", "number", "oversize", "image", "video"],
+)
+def test_soundtrack_admission_checks_the_picture_contract(text):
+    from vflash.contracts import ContractError
+    from vflash.pipeline import VideoRequest
+    from vflash.pipeline.pika_av import validate_pika_av_request
+
+    with pytest.raises(ContractError):
+        validate_pika_av_request(VideoRequest("Clouds."), PikaAVRecipe(), audio_prompt=text)
+
+
+def test_joint_output_cannot_consume_an_independent_soundtrack_prompt():
+    from vflash.pipeline import VideoRequest
+    from vflash.pipeline.pika_av import validate_pika_av_request
+
+    with pytest.raises(ValueError, match="separate soundtrack"):
+        validate_pika_av_request(
+            VideoRequest("Clouds."), PikaAVRecipe(audio_steps=0), audio_prompt="Thunder."
+        )

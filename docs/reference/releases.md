@@ -1,4 +1,8 @@
-# Upgrade to Vflash 0.34
+# Upgrade to Vflash 0.35
+
+## 0.35.0
+
+Give the Larry pass its own text in a prepared Pika text or first-frame request. Existing requests continue to reuse the picture prompt. [Soundtrack example](../guide/pika-flex#soundtrack-prompt)
 
 ## 0.34.0
 

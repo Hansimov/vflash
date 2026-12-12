@@ -23,6 +23,27 @@ finally:
     runtime.close()
 ```
 
+## Write a separate soundtrack prompt {#soundtrack-prompt}
+
+Pass `audio_prompt` to `PikaAVRuntime.generate`. For a scene with only ambient sound, describe the audible events. For dialogue, include the speaker and the exact words. The text completely specifies the second pass, so include any dialogue and effects that should carry over from the picture prompt.
+
+```python
+result = runtime.generate(
+    VideoRequest("A shelf of ceramic birds rattles as a train passes.", width=960, height=544),
+    output_directory,
+    recipe=PikaAVRecipe(audio_steps=10),
+    audio_prompt=(
+        "integrated_multimodal_description: [Shot 1] Two porcelain birds rock on a shelf."
+        "\n\noverall_soundscape: A train rumbles past. Porcelain clinks twice."
+        "\n\nnon_diegetic_music: N/A"
+    ),
+)
+```
+
+Choose one example before calling `runtime.close()` and use a fresh output directory. Both passes share the same clock and optional first frame. Distinct prompts each use one encoding while the text encoder is resident. Omit the argument or repeat the picture prompt to reuse one encoding. Inspect `conditioning.distinct_audio_prompt` and `conditioning.prompt_calls` in the result. Joint-only audio (`audio_steps=0`) rejects this argument.
+
+The separate pass verifies that picture latents stay fixed. The model may still introduce speech or misread a line. Check the delivered audio for content and timing. This argument applies to the prepared Pika text and first-frame Python path. Reference and Remake runtimes have their own audio contracts.
+
 ## Choose the reference contract
 
 Use a first frame to fix the opening picture. For a new shot informed by appearance photos, use the [Pika reference runtime](./pika-reference-weights); it owns a separate Ref trunk. For a source film with an already-defined gesture, use [Remake](./remake).

@@ -23,6 +23,27 @@ finally:
     runtime.close()
 ```
 
+## 单独编写声音提示 {#soundtrack-prompt}
+
+把 `audio_prompt` 作为关键字参数传给 `PikaAVRuntime.generate`。例如，片中只有环境声时，声音提示可只写听得到的事件。需要台词时，写清说话人和原话。这个参数提供完整声音条件，系统不会自动补回画面文字中的台词或音效。
+
+```python
+result = runtime.generate(
+    VideoRequest("A shelf of ceramic birds rattles as a train passes.", width=960, height=544),
+    output_directory,
+    recipe=PikaAVRecipe(audio_steps=10),
+    audio_prompt=(
+        "integrated_multimodal_description: [Shot 1] Two porcelain birds rock on a shelf."
+        "\n\noverall_soundscape: A train rumbles past. Porcelain clinks twice."
+        "\n\nnon_diegetic_music: N/A"
+    ),
+)
+```
+
+在 `runtime.close()` 前选择一个示例运行，使用新的输出目录。两次编码用相同的首帧和时钟。不同文字在文本编码器驻留期间各编码一次，省略参数或传入相同文本可复用编码。检查返回值的 `conditioning.distinct_audio_prompt` 和 `conditioning.prompt_calls`。只使用联合音频时（`audio_steps=0`）不接受此参数。
+
+独立音频推理会核对画面潜变量不变。模型仍可能误读台词或产生意外人声。请用实收音轨核对内容与时间。只适用于准备权重的 Pika 文字和首帧 Python 路径，参考图与 Remake 的音频接口各自独立。
+
 ## 确定参考图的作用
 
 固定开场时传入首帧。由外观照片生成新镜头时，选用独立 Ref 主干的 [Pika 参考图运行时](./pika-reference-weights)。已经有动作轨迹的源片可使用 [Remake](./remake)。

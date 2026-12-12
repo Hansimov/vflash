@@ -1,4 +1,8 @@
-# 升级到 Vflash 0.34
+# 升级到 Vflash 0.35
+
+## 0.35.0
+
+给准备权重的 Pika 文字或首帧任务设置独立的 Larry 声音提示。保留画面条件和原有默认行为。[音轨示例](../guide/pika-flex#soundtrack-prompt)
 
 ## 0.34.0
 

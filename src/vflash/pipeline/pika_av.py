@@ -7,7 +7,7 @@ It is separate from the full-precision Pika reference pipeline.
 import threading
 import time
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
@@ -91,7 +91,7 @@ class PikaAVRecipe:
         return f"pika6-larry{self.audio_steps}-v1" if self.audio_steps else "pika-h3-flex-6-v1"
 
 
-def validate_pika_av_request(request, recipe):
+def validate_pika_av_request(request, recipe, *, audio_prompt: str | None = None):
     """CPU admission for the explicit Pika pipeline, before any CUDA work.
 
     Four-second and 768P text inputs keep their native clock and exact canvas.
@@ -101,6 +101,11 @@ def validate_pika_av_request(request, recipe):
 
     if not isinstance(request, VideoRequest) or type(recipe) is not PikaAVRecipe:
         raise ValueError("Explicit Pika video request and recipe required")
+    if audio_prompt is not None:
+        if not recipe.audio_steps:
+            raise ValueError("An audio prompt requires a separate soundtrack pass")
+        # Check text and media labels against the same immutable inputs as the picture.
+        replace(request, prompt=audio_prompt)
     pixels = request.width * request.height
     maximum = (
         PIKA_T2_MAX_CANVAS_PIXELS
@@ -129,8 +134,9 @@ def validate_pika_av_request(request, recipe):
 class PikaAVSession:
     """One exclusively owned FL runtime; four/five-second text or first-frame inputs.
 
-    Source loading and component lifetime belong to PikaAVRuntime. A soundtrack
-    pass uses the same prompt and frozen generated picture, without external Foley.
+    Source loading and component lifetime belong to PikaAVRuntime. The optional
+    soundtrack pass uses the frozen generated picture. It shares the picture
+    prompt unless the caller supplies its own complete audio prompt.
     """
 
     def __init__(self, runtime, pika_adapter, pika_clock, *, sampling, predictor=None):
@@ -140,12 +146,20 @@ class PikaAVSession:
         self.owner = threading.Lock()
 
     def generate(
-        self, request, output, *, recipe=None, on_progress=lambda *_: None, video_crop=None
+        self,
+        request,
+        output,
+        *,
+        recipe=None,
+        on_progress=lambda *_: None,
+        video_crop=None,
+        audio_prompt: str | None = None,
     ):
         recipe = recipe or PikaAVRecipe()
         if type(recipe) is not PikaAVRecipe:
             raise ValueError("A frozen Pika AV recipe is required")
-        validate_pika_av_request(request, recipe)
+        validate_pika_av_request(request, recipe, audio_prompt=audio_prompt)
+        soundtrack = request.prompt if audio_prompt is None else audio_prompt
         qad = (
             getattr(self.runtime, "qad_visual", None)
             if recipe.visual_weights == "nvfp4-qad"
@@ -216,6 +230,7 @@ class PikaAVSession:
         spatial = request.width // 32 * (request.height // 32) if request.mode == "i2va" else 0
         conditioning = {
             "prompt_calls": 0,
+            "distinct_audio_prompt": soundtrack != request.prompt,
             "prompt_reuses": 0,
             "keyframe_calls": 0,
             "keyframe_reuses": 0,
@@ -224,16 +239,11 @@ class PikaAVSession:
         decode_scope_owner = ExitStack()
         decode_batches = {"limit": 1}
 
-        def encode(prompt, *args, **kwargs):
-            if prompt != request.prompt:
-                raise ValueError("Audio prompt differs from frozen picture prompt")
-            if prompt_cache:
-                conditioning["prompt_reuses"] += 1
-                return tuple(v.clone() for v in prompt_cache[0])
-            conditioning["prompt_calls"] += 1
-            value = original_encode(prompt, *args, **kwargs)
-            prompt_cache.append(tuple(v.detach().clone() for v in value))
-            return value
+        def reuse_audio_text(prompt, *args, **kwargs):
+            if prompt != soundtrack or not prompt_cache:
+                raise ValueError("Audio conditioning differs from the selected soundtrack")
+            conditioning["prompt_reuses"] += 1
+            return tuple(v.clone() for v in prompt_cache[0])
 
         def encode_frames(images, *args, **kwargs):
             nonlocal condition_rows
@@ -266,7 +276,7 @@ class PikaAVSession:
                     image = original_image.convert("RGB")
                 if image.size != (request.width, request.height):
                     raise ValueError("Prepare exact canvas keyframe")
-            pipe.encode_prompt, pipe.encode_keyframes = encode, encode_frames
+            pipe.encode_prompt, pipe.encode_keyframes = reuse_audio_text, encode_frames
             configure_numerics_backend(BF16_CONDITIONING, runtime="inference")
             on_progress("conditioning", 0, 1)
             began = time.monotonic()
@@ -278,7 +288,18 @@ class PikaAVSession:
                 ) as text_residency,
                 torch.inference_mode(),
             ):
-                embeddings, tags = encode(request.prompt, images=[image] if image else None)
+                images = [image] if image else None
+                embeddings, tags = original_encode(request.prompt, images=images)
+                conditioning["prompt_calls"] += 1
+                if audio_steps:
+                    # Finish both reads while the text encoder is resident. Retain only
+                    # the soundtrack embeddings for the pass after picture sampling.
+                    audio_text = (embeddings, tags)
+                    if soundtrack != request.prompt:
+                        audio_text = original_encode(soundtrack, images=images)
+                        conditioning["prompt_calls"] += 1
+                    prompt_cache.append(tuple(v.detach().clone() for v in audio_text))
+                    del audio_text
                 geom = SimpleNamespace(
                     num_latent_frames=G.video_latent_num_frames(request.model_frames),
                     latent_height=request.height // 16,
@@ -464,7 +485,7 @@ class PikaAVSession:
                                 latent_frames=G.video_latent_num_frames(request.model_frames),
                             ) as context:
                                 pipe(
-                                    prompt=request.prompt,
+                                    prompt=soundtrack,
                                     image=image,
                                     height=request.height,
                                     width=request.width,
