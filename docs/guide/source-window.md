@@ -7,7 +7,7 @@ Run this three-second round trip on a CPU. It produces a model window, editable 
 Install FFmpeg and FFprobe. These commands install the frame-selection dependencies and make five seconds of footage with a tone. You can substitute your own H.264 MP4.
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.36.1/vflash-0.36.1-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.37.0/vflash-0.37.0-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -84,3 +84,22 @@ python -m vflash.media.remake_footage finish full/window.mp4 master.mp4 --receip
 ```
 
 When the receipt includes `original_aac_source_sha256`, pass the original file to `--original-audio`. The result reports `audio_delivery` as `source_aac_copy` after checking the file identity and continuous decoded coverage. For a trim, delayed track, unequal durations or an earlier receipt, use the paired `window.mp4` for aligned re-encoding. For a real edit, replace only the first filename after `finish` with the model result.
+
+## Check the picture and soundtrack separately
+
+Start between two source frames and the first output picture is the one still on screen at that instant. Each subsequent sample advances by 1/24 second on the same source clock. On a 25 fps source, 0.039 seconds selects frame 0 and 0.040 seconds selects frame 1. A picture starting exactly at the end of the selection falls outside it.
+
+A model result that fills the entire active window may skip a second lossy encode. Try this with a complete 90-frame clip. The example stands in the prepared video for the model result to isolate delivery.
+
+```bash
+ffmpeg -n -v error -f lavfi -i testsrc2=size=640x480:rate=24:duration=3.75 -f lavfi -i sine=frequency=520:sample_rate=48000:duration=3.75 -c:v libx264 -pix_fmt yuv420p -c:a aac take.mp4
+python -m vflash.media.remake_footage prepare take.mp4 work90 --width 640 --height 480
+python -m vflash.media.remake_footage finish work90/window.mp4 ready.mp4 --receipt work90/window.json --original-audio take.mp4
+```
+
+Read the two optional receipt fields independently.
+
+- `picture_delivery=model_h264_copy` means the full progressive 8-bit 4:2:0 H.264 picture passed the clock check and the model packets were reused. Trimming off padding, cropping or joining multiple parts uses filtered encoding.
+- `audio_delivery=source_aac_copy` means the original AAC track was restored from the complete take bound to this preparation receipt. Muting and audio alignment remain independent.
+
+Each field appears only for its corresponding copy path. For a real edit, replace the first video after `finish` with the model result at the same canvas size and frame count. Check the beginning, end, fast motion and brief occlusions. Packet reuse preserves the rendered image. It cannot recover strokes already lost during generation.

@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 
 from vflash.media.probe import MP4_INPUT, probe_video, run_media_command
 from vflash.media.remake_window import (
+    PicturePart,
+    PicturePlan,
     Window,
+    display_samples,
     prepared_identity,
     require_audio_coverage,
     verify_original,
@@ -67,14 +70,14 @@ def _publish(output, window, inputs, picture, sound, cancel_check, *, cropped=Fa
     # A single filter graph lets both pads advance together even when the
     # selected interval ends long before the demuxer reaches EOF. Independent
     # filters can stall there. A global video frame limit can cut audio short.
-    graph = f"[0:v:0]{picture}[picture]"
-    streams = ["-map", "[picture]"]
+    graph = picture.graph
+    streams = ["-map", picture.mapping]
     if sound is not None:
         stream, filters = sound
         if filters is None:
             streams += ["-map", stream, "-c:a", "copy"]
         else:
-            graph += f";[{stream}]{filters}[sound]"
+            graph = ";".join(filter(None, [graph, f"[{stream}]{filters}[sound]"]))
             streams += ["-map", "[sound]", "-c:a", "aac", "-ar", "48000", "-ac", "2"]
     with TemporaryDirectory(prefix=".vflash-window-", dir=output.parent) as temp:
         staged = Path(temp) / "window.mp4"
@@ -87,22 +90,25 @@ def _publish(output, window, inputs, picture, sound, cancel_check, *, cropped=Fa
                 "-xerror",
                 "-n",
                 *inputs,
-                "-filter_complex_threads",
-                "2",
-                "-filter_complex",
-                graph,
+                *(["-filter_complex_threads", "2", "-filter_complex", graph] if graph else []),
                 *streams,
                 "-sn",
                 "-dn",
                 "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-crf",
-                "17",
-                "-threads:v",
-                "2",
-                *([] if cropped else ["-preset", "fast"]),
+                *(
+                    ["copy"]
+                    if picture.packet_copy
+                    else [
+                        "libx264",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-crf",
+                        "17",
+                        "-threads:v",
+                        "2",
+                        *([] if cropped else ["-preset", "fast"]),
+                    ]
+                ),
                 "-map_metadata",
                 "-1",
                 "-map_chapters",
@@ -185,16 +191,13 @@ def prepare_remake_source(
     rect = _fit(video, width, height)
     left, top, fit_width, fit_height = rect
     window = Window(width, height, frames, active, rect, soundtrack)
-    # Sample the picture already on screen at the selected instant. Removing
-    # packets before the start would drop that picture on an off-grid cut.
+    clock = display_samples(tick, offset, offset + duration)
     vf = (
-        f"trim=end={_seconds(offset + duration)},setpts=PTS-{_seconds(offset)}/TB,"
-        "tpad=stop_mode=clone:stop_duration=1,fps=24:start_time=0:round=up,"
-        f"trim=end_frame={active},scale={fit_width}:{fit_height},setsar=1,"
+        f"{clock},scale={fit_width}:{fit_height},setsar=1,"
         f"pad={width}:{height}:{left}:{top},"
-        f"tpad=stop_mode=clone:stop_duration={_seconds(Fraction(frames, 24))},"
-        f"trim=end_frame={frames},settb=1/24,setpts=N"
+        f"tpad=stop_mode=clone:stop={frames - active},settb=1/24,setpts=N"
     )
+    picture = PicturePlan(f"[0:v:0]{vf}[picture]", "[picture]")
     # Seek near a late selection, keeping decoder preroll and absolute timestamps.
     seek = (
         ["-seek_timestamp", "1", "-noaccurate_seek", "-ss", _seconds(origin + start - 2)]
@@ -222,7 +225,12 @@ def prepare_remake_source(
             raise ValueError("The source changed during preparation")
         master["original_aac_source_sha256"] = digest
     _publish(
-        output, window, ["-copyts", *seek, *_input(source), *extra], vf, sound, cancel_check
+        output,
+        window,
+        ["-copyts", *seek, *_input(source), *extra],
+        picture,
+        sound,
+        cancel_check,
     )
     return {
         **master,
@@ -251,7 +259,7 @@ def finish_remake_window(
     """Deliver the active picture and its matching sound in a single encode."""
     _new_output(output)
     window = Window.read(receipt)
-    _, tracks = window.inspect(model_output, cancel_check)
+    rendered, tracks = window.inspect(model_output, cancel_check)
     inputs = _input(model_output)
     audio_path = model_output
     stream = "0:a:0"
@@ -287,9 +295,17 @@ def finish_remake_window(
             None if copy_audio else f"aresample=48000,atrim=end_sample={active * 2000}",
         )
     x, y, w, h = window.rect
-    picture = f"trim=end_frame={active},crop={w}:{h}:{x}:{y},setsar=1"
+    part = PicturePart.select(
+        0,
+        rendered,
+        length=active,
+        bounds=(0, active),
+        crop=(x, y, window.width - w - x, window.height - h - y),
+    )
+    picture = PicturePlan.compose([part], (w, h), copy_verified=True)
     _publish(output, window, inputs, picture, sound, cancel_check, cropped=True)
     return {
+        **({"picture_delivery": "model_h264_copy"} if picture.packet_copy else {}),
         **({"audio_delivery": "source_aac_copy"} if copy_audio else {}),
         "frames": active,
         "fps": 24,

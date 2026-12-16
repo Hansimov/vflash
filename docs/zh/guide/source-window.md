@@ -7,7 +7,7 @@
 准备 FFmpeg 和 FFprobe。下面的命令安装带选帧依赖的发行包，并生成一段五秒钟的有声测试素材。也可以换成自己的 H.264 MP4。
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.36.1/vflash-0.36.1-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.37.0/vflash-0.37.0-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -84,3 +84,22 @@ python -m vflash.media.remake_footage finish full/window.mp4 master.mp4 --receip
 ```
 
 当回执含有 `original_aac_source_sha256` 时，给 `--original-audio` 指定准备时使用的原文件。成功复制时，返回的 `audio_delivery` 为 `source_aac_copy`。程序核对文件身份和解码采样的连续覆盖。剪过的素材、起音延迟、声画时长不等或旧回执请使用配对的 `window.mp4`，按选段对齐和编码声音。换成实际的模型输出时只替换 `finish` 后的第一个文件。
+
+## 画面和声音分开验收
+
+选段开始于两张画面之间时，首帧取这一刻还在屏幕上的画面。后续画面每隔 1/24 秒在同一原片时间轴上取样。以每秒 25 帧的原片为例，选段从 0.039 秒开始时首帧仍是第 0 帧，从 0.040 秒开始才是第 1 帧。选段结束时刻不属于结果。
+
+只要模型输出恰好占满全部有效画面，就有机会避免再次有损压缩。下面用一个完整的 90 帧短片演示。用准备好的视频充当模型输出，可以独立检查交付逻辑。
+
+```bash
+ffmpeg -n -v error -f lavfi -i testsrc2=size=640x480:rate=24:duration=3.75 -f lavfi -i sine=frequency=520:sample_rate=48000:duration=3.75 -c:v libx264 -pix_fmt yuv420p -c:a aac take.mp4
+python -m vflash.media.remake_footage prepare take.mp4 work90 --width 640 --height 480
+python -m vflash.media.remake_footage finish work90/window.mp4 ready.mp4 --receipt work90/window.json --original-audio take.mp4
+```
+
+查看回执中的两个独立字段。
+
+- `picture_delivery=model_h264_copy` 表示完整、无裁边的逐行 8 位 4:2:0 H.264 画面通过时钟检查，复用模型视频包。需要去除尾帧、裁边或拼接时，画面经过过滤并重新编码。
+- `audio_delivery=source_aac_copy` 表示原声取自与准备回执匹配的完整 AAC 原件。静音或需要对齐的音轨独立处理。
+
+这两个字段只在对应路径生效时返回。接入真实模型时，将 `finish` 之后的第一个视频换成同画布、同帧数的模型结果。检查完成文件的首尾、快速运动和短暂遮挡。直接复用压缩包只能保留已有画面，无法恢复生成时丢失的笔画。

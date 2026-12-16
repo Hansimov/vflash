@@ -1,5 +1,9 @@
 # Upgrade to Vflash 0.36
 
+## 0.37.0
+
+Sample selected video at exact display times. Reuse H.264 packets for complete, aligned model results while choosing audio independently. See the [picture and soundtrack example](../guide/source-window).
+
 ## 0.36.1
 
 Restore [the original AAC packets](../guide/source-window#delivery) when an entire take starts at zero and both tracks have the exact delivery duration. Trims, delayed audio and older receipts retain the aligned-window path.

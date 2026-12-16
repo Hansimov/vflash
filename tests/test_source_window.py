@@ -211,3 +211,140 @@ def test_whole_authenticated_master_retains_aac_under_model_padding(tmp_path):
     assert cut["content_frames"] == 48 and "original_aac_source_sha256" not in cut
     with pytest.raises(ValueError, match="exact source window"):
         finish_window(model, tmp_path / "wrong.mp4", cut, source)
+
+
+def packet_hashes(path, stream):
+    rows = json.loads(
+        subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                stream,
+                "-show_packets",
+                "-show_data_hash",
+                "sha256",
+                "-show_entries",
+                "packet=data_hash",
+                "-of",
+                "json",
+                str(path),
+            ]
+        )
+    )
+    return [p["data_hash"] for p in rows["packets"]]
+
+
+def test_frame_aligned_delivery_reuses_only_the_verified_picture(tmp_path):
+    src, model, output, muted = [tmp_path / f"{k}.mp4" for k in ("src", "model", "out", "mute")]
+    for path, pitch, color in ((src, 400, "red"), (model, 800, "blue")):
+        encode(
+            path,
+            "-f",
+            "lavfi",
+            "-i",
+            f"color={color}:s=480x480:r=24:d=3.75",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency={pitch}:sample_rate=48000:duration=3.75",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-metadata",
+            "title=Input note",
+        )
+    receipt = prepare_remake_source(src, tmp_path / "prep.mp4", width=480, height=480)
+    result = finish_remake_window(model, output, receipt, original_audio=src)
+    assert result["picture_delivery"] == "model_h264_copy"
+    assert result["audio_delivery"] == "source_aac_copy"
+    assert packet_hashes(output, "v") == packet_hashes(model, "v") != packet_hashes(src, "v")
+    assert packet_hashes(output, "a") == packet_hashes(src, "a") != packet_hashes(model, "a")
+    assert b"Input note" not in output.read_bytes()
+    silent = {**receipt, "soundtrack": "silent"}
+    assert finish_remake_window(model, muted, silent)["picture_delivery"] == "model_h264_copy"
+    assert packet_hashes(muted, "v") == packet_hashes(model, "v")
+    assert not probe_normalized_video(muted)[1]
+    for name, options in (
+        ("vertical", {"content_rect": [0, 2, 480, 476]}),
+        ("short", {"content_frames": 89, "padding_frames": 1}),
+    ):
+        record = finish_remake_window(model, tmp_path / (name + ".mp4"), {**silent, **options})
+        assert "picture_delivery" not in record
+
+
+def test_sampling_at_sub_tick_boundaries_does_not_advance_the_picture(tmp_path):
+    from vflash.media.remake_window import display_samples
+
+    src = tmp_path / "ramp.mp4"
+    encode(
+        src,
+        "-f",
+        "lavfi",
+        "-i",
+        "nullsrc=s=64x64:r=25:d=2,geq=lum='N*4':cb=128:cr=128",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "0",
+        "-video_track_timescale",
+        "100",
+    )
+    for start, first in (("0.039999999999999999999", 0), ("0.04", 1), ("0.04001", 1)):
+        import fractions
+
+        end = fractions.Fraction(start) + 1
+        clock = display_samples("1/100", start, end)
+        raw = subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(src),
+                "-vf",
+                clock + ",extractplanes=y",
+                "-c:v",
+                "rawvideo",
+                "-threads",
+                "1",
+                "-f",
+                "rawvideo",
+                "-",
+            ]
+        )
+        pixels = list(raw[::4096])
+        assert len(pixels) == 24 and pixels[0] == first * 4
+        assert pixels == [
+            int((fractions.Fraction(start) + fractions.Fraction(i, 24)) * 25) * 4
+            for i in range(24)
+        ]
+
+
+def test_picture_plan_never_copies_partial_or_unverified_sources():
+    from vflash.media.remake_window import PicturePart, PicturePlan
+
+    metadata = dict(
+        width=480,
+        height=480,
+        nb_frames="90",
+        start_pts=0,
+        duration_ts=9000,
+        time_base="1/2400",
+        r_frame_rate="24/1",
+        avg_frame_rate="24/1",
+        codec_name="h264",
+        pix_fmt="yuv420p",
+    )
+    pick = PicturePart.select(1, metadata, length=90)
+    assert not PicturePlan.compose([pick], (480, 480)).packet_copy
+    assert PicturePlan.compose([pick], (480, 480), copy_verified=True).mapping == "1:v:0"
+    assert not PicturePlan.compose([pick, pick], (480, 480), copy_verified=True).packet_copy
+    for changes in (dict(duration_ts=9001), dict(pix_fmt="yuv444p"), dict(start_pts=1)):
+        assert not PicturePart.select(1, metadata | changes, length=90).copyable
+    with pytest.raises(ValueError, match="crop"):
+        PicturePart.select(0, metadata, length=90, crop=(1, 0, 1, 0))
+    with pytest.raises(ValueError, match="frame"):
+        PicturePart.select(1, metadata, length=89, bounds=(1, 91))

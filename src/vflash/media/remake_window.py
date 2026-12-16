@@ -152,3 +152,117 @@ class Window:
                     tracks[0], expected[2], path=path, cancel_check=cancel_check
                 )
         return video, tracks
+
+
+def display_samples(time_base, start, end):
+    """FFmpeg filter for the picture on screen at start + n/24, up to (not including) end.
+
+    PTS must already be expressed on the requested clock. Keep decoder preroll
+    through the fps filter. Dropping it at a trim would select a future picture.
+    The caller may append model padding, scaling and delivery filters.
+    """
+    from math import ceil, floor, lcm
+
+    tick, start, end = (Fraction(str(value)) for value in (time_base, start, end))
+    if tick <= 0 or start >= end:
+        raise ValueError("A positive time base and nonempty interval are required")
+    count = ceil((end - start) * 24)
+    # Every packet PTS and every output step is integral on this grid.
+    # Floor the inclusive start and ceil the exclusive end. This gives the
+    # same comparisons even for an arbitrarily long input decimal.
+    rate = lcm(tick.denominator, 24)
+    if rate > 2**31 - 1 or max(abs(start), abs(end)) * rate > 2**52:
+        raise ValueError("The requested interval exceeds the exact FFmpeg time base")
+    return (
+        f"settb=1/{rate},trim=end_pts={ceil(end * rate)},setpts=PTS-({floor(start * rate)}),"
+        "tpad=stop_mode=clone:stop_duration=1,fps=24:start_time=0:round=up,"
+        f"trim=end_frame={count},settb=1/24,setpts=N"
+    )
+
+
+@dataclass(frozen=True)
+class PicturePart:
+    """An owned, half-open interval of an already normalized video input."""
+
+    stream: int
+    start: int
+    end: int
+    frames: int
+    content: tuple[int, int, int, int]
+    copyable: bool
+
+    @classmethod
+    def select(cls, stream, video, *, length, bounds=None, crop=(0, 0, 0, 0)):
+        """Select visible frames and even margins. The caller owns the input indices."""
+        count = int(video["nb_frames"])
+        if bounds is None:
+            bounds = (0, count)
+        if (
+            type(stream) is not int
+            or stream < 0
+            or type(length) is not int
+            or not isinstance(bounds, tuple)
+            or len(bounds) != 2
+            or any(type(v) is not int for v in bounds)
+            or not 0 <= bounds[0] < bounds[1] <= count
+            or bounds[1] - bounds[0] != length
+        ):
+            raise ValueError("Edited artifact must retain every real segment frame")
+        if (
+            not isinstance(crop, (tuple, list))
+            or len(crop) != 4
+            or any(type(n) is not int or n < 0 or n % 2 for n in crop)
+        ):
+            raise ValueError("Explicit even model-padding crop margins are required")
+        left, top, right, bottom = crop
+        w, h = video["width"] - left - right, video["height"] - top - bottom
+        if min(w, h) <= 0 or w % 2 or h % 2:
+            raise ValueError("Invalid picture crop")
+        copyable = (
+            count == length
+            and count <= 345
+            and not any(crop)
+            and video.get("codec_name") == "h264"
+            and video.get("pix_fmt") == "yuv420p"
+            and video.get("field_order") in (None, "unknown", "progressive")
+            and int(video["start_pts"]) == 0
+            and Fraction(video["time_base"]) * int(video["duration_ts"]) == Fraction(count, 24)
+            and Fraction(video["avg_frame_rate"]) == Fraction(video["r_frame_rate"]) == 24
+            and video.get("sample_aspect_ratio", "1:1") in {"1:1", "N/A"}
+            and not any(s.get("rotation", 0) for s in video.get("side_data_list", []))
+        )
+        return cls(stream, *bounds, count, (left, top, w, h), copyable)
+
+
+@dataclass(frozen=True)
+class PicturePlan:
+    """Filter graph and stream mapping for an ordered timeline with a separate audio owner."""
+
+    graph: str
+    mapping: str
+
+    @property
+    def packet_copy(self):
+        return not self.graph
+
+    @classmethod
+    def compose(cls, parts, size, *, copy_verified=False):
+        """Only pass copy_verified after checking every timestamp of the complete take."""
+        if not 1 <= len(parts) <= 256:
+            raise ValueError("Expected one to 256 picture parts")
+        if any(part.content[2:] != size for part in parts):
+            raise ValueError(
+                "Edited canvas must match the source after its declared padding crop"
+            )
+        if copy_verified and len(parts) == 1 and parts[0].copyable:
+            return cls("", f"{parts[0].stream}:v:0")
+        filters = []
+        for i, part in enumerate(parts):
+            x, y, w, h = part.content
+            filters.append(
+                f"[{part.stream}:v:0]trim=start_frame={part.start}:end_frame={part.end},"
+                f"setpts=PTS-STARTPTS,crop={w}:{h}:{x}:{y},setsar=1[v{i}]"
+            )
+        streams = "".join(f"[v{i}]" for i in range(len(parts)))
+        filters.append(f"{streams}concat=n={len(parts)}:v=1:a=0,settb=1/24,setpts=N[picture]")
+        return cls(";".join(filters), "[picture]")
