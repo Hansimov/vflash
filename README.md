@@ -2,7 +2,7 @@
 
 Generate video with sound or edit existing footage using MiniMax H3, PyTorch and Triton. Use a complete pipeline for MP4s, or integrate a resident inference session into your own service.
 
-[中文](README.zh-CN.md) · [Documentation](https://hansimov.github.io/vflash/) · [Download 0.36.0](https://github.com/Hansimov/vflash/releases/tag/v0.36.0)
+[中文](README.zh-CN.md) · [Documentation](https://hansimov.github.io/vflash/) · [Download 0.36.1](https://github.com/Hansimov/vflash/releases/tag/v0.36.1)
 
 ## Start with a task
 
@@ -28,7 +28,7 @@ Check `plates/frames.json` and the four PNGs. Edit the intended region on each f
 ## Install and select hardware
 
 ```sh
-python -m pip install https://github.com/Hansimov/vflash/releases/download/v0.36.0/vflash-0.36.0-py3-none-any.whl
+python -m pip install https://github.com/Hansimov/vflash/releases/download/v0.36.1/vflash-0.36.1-py3-none-any.whl
 vflash doctor
 ```
 

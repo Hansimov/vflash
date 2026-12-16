@@ -7,7 +7,7 @@
 准备 FFmpeg 和 FFprobe。下面的命令安装带选帧依赖的发行包，并生成一段五秒钟的有声测试素材。也可以换成自己的 H.264 MP4。
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.36.0/vflash-0.36.0-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.36.1/vflash-0.36.1-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -73,3 +73,14 @@ ffprobe -v error -show_entries stream=codec_type,width,height,nb_frames,duration
 ```bash
 ffmpeg -n -i source.mp4 -i narration.wav -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -shortest narrated.mp4
 ```
+
+### 完整保留短片的 AAC 数据包
+
+使用 0.36.1 或更高版本准备一条完整的短片。原片的画面和 AAC 都要从零开始，时长精确一致，且刚好落在24 fps 的帧边界上。即使模型需要在尾部补帧，也能从原始文件直接复制声音。以上面的五秒测试片为例。
+
+```bash
+python -m vflash.media.remake_footage prepare source.mp4 full --width 512 --height 512
+python -m vflash.media.remake_footage finish full/window.mp4 master.mp4 --receipt full/window.json --original-audio source.mp4
+```
+
+当回执含有 `original_aac_source_sha256` 时，给 `--original-audio` 指定准备时使用的原文件。成功复制时，返回的 `audio_delivery` 为 `source_aac_copy`。程序核对文件身份和解码采样的连续覆盖。剪过的素材、起音延迟、声画时长不等或旧回执请使用配对的 `window.mp4`，按选段对齐和编码声音。换成实际的模型输出时只替换 `finish` 后的第一个文件。

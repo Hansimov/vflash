@@ -25,14 +25,18 @@ def prepared_identity(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_original(path, receipt):
+def verify_original(path, receipt, *, allow_master=False):
+    """Validate the file identity. True selects a whole, unpadded audio master."""
     expected = receipt.get("prepared_window_sha256")
-    if expected is not None and (
-        not isinstance(expected, str)
-        or len(expected) != 64
-        or prepared_identity(path) != expected
-    ):
+    master = receipt.get("original_aac_source_sha256") if allow_master else None
+    if expected is None and master is None:
+        return False  # Unpaired version-1 receipts can still validate the canvas and clock.
+    digest = prepared_identity(path)
+    if master is not None and digest == master:
+        return True
+    if expected is not None and digest != expected:
         raise ValueError("Use the exact source window saved with this preparation receipt")
+    return False
 
 
 def require_audio_coverage(track, frames, *, path=None, cancel_check=None):

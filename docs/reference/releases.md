@@ -1,5 +1,9 @@
 # Upgrade to Vflash 0.36
 
+## 0.36.1
+
+Restore [the original AAC packets](../guide/source-window#delivery) when an entire take starts at zero and both tracks have the exact delivery duration. Trims, delayed audio and older receipts retain the aligned-window path.
+
 ## 0.36.0
 
 Choose positions, recover the matching audio and deliver one continuous take on the same clock.

@@ -330,7 +330,9 @@ def main():
         help="Times on the untrimmed source clock",
     )
     finish.add_argument(
-        "--original-audio", type=Path, help="Use sound from the matching prepared source."
+        "--original-audio",
+        type=Path,
+        help="Use the paired window or the receipt-bound whole AAC source.",
     )
     args = parser.parse_args()
     if args.action == "prepare":

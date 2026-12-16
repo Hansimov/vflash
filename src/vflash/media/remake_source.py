@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from vflash.media.probe import MP4_INPUT, probe_video, run_media_command
 from vflash.media.remake_window import (
     Window,
+    prepared_identity,
     require_audio_coverage,
     verify_original,
 )
@@ -39,11 +40,18 @@ def _sound(track, offset, duration, frames):
             f"asetpts=PTS-{_seconds(offset)}/TB,aresample=48000:async=1:first_pts=0,"
             f"apad=whole_len={samples},atrim=end_sample={samples}"
         )
-    return inputs, _audio_filter(stream, filters)
+    return inputs, (stream, filters)
 
 
-def _audio_filter(stream, filters):
-    return stream, filters
+def _whole_aac(video, tracks, active):
+    """The supplied master must fit the entire visible interval without an edit."""
+    if len(tracks) != 1 or tracks[0].get("codec_name") != "aac":
+        return False
+    return all(
+        int(s["start_pts"]) == 0
+        and int(s["duration_ts"]) * Fraction(s["time_base"]) == Fraction(active, 24)
+        for s in (video, tracks[0])
+    )
 
 
 def _input(path):
@@ -63,8 +71,11 @@ def _publish(output, window, inputs, picture, sound, cancel_check, *, cropped=Fa
     streams = ["-map", "[picture]"]
     if sound is not None:
         stream, filters = sound
-        graph += f";[{stream}]{filters}[sound]"
-        streams += ["-map", "[sound]", "-c:a", "aac", "-ar", "48000", "-ac", "2"]
+        if filters is None:
+            streams += ["-map", stream, "-c:a", "copy"]
+        else:
+            graph += f";[{stream}]{filters}[sound]"
+            streams += ["-map", "[sound]", "-c:a", "aac", "-ar", "48000", "-ac", "2"]
     with TemporaryDirectory(prefix=".vflash-window-", dir=output.parent) as temp:
         staged = Path(temp) / "window.mp4"
         run_media_command(
@@ -103,7 +114,13 @@ def _publish(output, window, inputs, picture, sound, cancel_check, *, cropped=Fa
             timeout=180,
             cancel_check=cancel_check,
         )
-        window.inspect(staged, cancel_check, cropped=cropped, complete=True)
+        video, tracks = window.inspect(staged, cancel_check, cropped=cropped, complete=True)
+        if (
+            sound is not None
+            and sound[1] is None
+            and not _whole_aac(video, tracks, window.active)
+        ):
+            raise ValueError("The copied audio no longer matches the visible picture clock")
         os.link(staged, output)
 
 
@@ -149,6 +166,7 @@ def prepare_remake_source(
     if soundtrack not in {"preserve", "silent"}:
         raise ValueError("Select preserve or silent sound")
     video, audio = probe_video(source, cancel_check)
+    before = source.stat()
     tick = Fraction(video["time_base"])
     origin = int(video["start_pts"]) * tick
     length = int(video["duration_ts"]) * tick
@@ -184,10 +202,30 @@ def prepare_remake_source(
         else []
     )
     extra, sound = _sound(audio[0] if window.preserve else None, offset, duration, frames)
+    master = {}
+    if (
+        window.preserve
+        and not start
+        and duration == length
+        and _whole_aac(video, audio, active)
+    ):
+        # Never copy a trimmed or padded clock as if it were the original take.
+        # Bind the actual file, without saving a path or embedding source media.
+        digest = prepared_identity(source)
+        after = source.stat()
+        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+            after.st_dev,
+            after.st_ino,
+            after.st_size,
+            after.st_mtime_ns,
+        ):
+            raise ValueError("The source changed during preparation")
+        master["original_aac_source_sha256"] = digest
     _publish(
         output, window, ["-copyts", *seek, *_input(source), *extra], vf, sound, cancel_check
     )
     return {
+        **master,
         "version": 1,
         "content_rect": [left, top, fit_width, fit_height],
         "source_start_seconds": float(start),
@@ -217,12 +255,24 @@ def finish_remake_window(
     inputs = _input(model_output)
     audio_path = model_output
     stream = "0:a:0"
+    copy_audio = False
     if original_audio is not None:
         if not window.preserve:
             raise ValueError("The preparation receipt must request preserved audio")
-        verify_original(original_audio, receipt)
-        if original_audio != model_output:
+        if not original_audio.is_file() or original_audio.is_symlink():
+            raise ValueError("A regular original soundtrack source is required")
+        if verify_original(original_audio, receipt, allow_master=True):
+            video, tracks = probe_video(original_audio, cancel_check)
+            if (
+                receipt.get("source_start_seconds") != 0
+                or receipt.get("source_duration_seconds") != window.active / 24
+                or not _whole_aac(video, tracks, window.active)
+            ):
+                raise ValueError("The original AAC requires the whole selected take")
+            copy_audio = True
+        elif original_audio != model_output:
             _, tracks = window.inspect(original_audio, cancel_check)
+        if original_audio != model_output:
             audio_path = original_audio
             inputs += _input(audio_path)
             stream = "1:a:0"
@@ -232,11 +282,15 @@ def finish_remake_window(
         if not tracks:
             raise ValueError("The generated window is missing its preserved soundtrack")
         require_audio_coverage(tracks[0], active, path=audio_path, cancel_check=cancel_check)
-        sound = _audio_filter(stream, f"aresample=48000,atrim=end_sample={active * 2000}")
+        sound = (
+            stream,
+            None if copy_audio else f"aresample=48000,atrim=end_sample={active * 2000}",
+        )
     x, y, w, h = window.rect
     picture = f"trim=end_frame={active},crop={w}:{h}:{x}:{y},setsar=1"
     _publish(output, window, inputs, picture, sound, cancel_check, cropped=True)
     return {
+        **({"audio_delivery": "source_aac_copy"} if copy_audio else {}),
         "frames": active,
         "fps": 24,
         "width": w,

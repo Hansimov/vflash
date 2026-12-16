@@ -7,7 +7,7 @@ Run this three-second round trip on a CPU. It produces a model window, editable 
 Install FFmpeg and FFprobe. These commands install the frame-selection dependencies and make five seconds of footage with a tone. You can substitute your own H.264 MP4.
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.36.0/vflash-0.36.0-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.36.1/vflash-0.36.1-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -73,3 +73,14 @@ This example assumes that the replacement starts at zero and covers the entire p
 ```bash
 ffmpeg -n -i source.mp4 -i narration.wav -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -shortest narrated.mp4
 ```
+
+### Keep the AAC packets from a whole take
+
+With 0.36.1 or later, prepare a complete short take. The original picture and AAC streams must both start at zero and end together on a 24 fps boundary. The original track can then be copied directly even if the model window has repeated tail frames. Try this with the five-second source from step 1.
+
+```bash
+python -m vflash.media.remake_footage prepare source.mp4 full --width 512 --height 512
+python -m vflash.media.remake_footage finish full/window.mp4 master.mp4 --receipt full/window.json --original-audio source.mp4
+```
+
+When the receipt includes `original_aac_source_sha256`, pass the original file to `--original-audio`. The result reports `audio_delivery` as `source_aac_copy` after checking the file identity and continuous decoded coverage. For a trim, delayed track, unequal durations or an earlier receipt, use the paired `window.mp4` for aligned re-encoding. For a real edit, replace only the first filename after `finish` with the model result.
