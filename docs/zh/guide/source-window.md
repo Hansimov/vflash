@@ -7,7 +7,7 @@
 准备 FFmpeg 和 FFprobe。下面的命令安装带选帧依赖的发行包，并生成一段五秒钟的有声测试素材。也可以换成自己的 H.264 MP4。
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.37.0/vflash-0.37.0-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.38.0/vflash-0.38.0-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -103,3 +103,28 @@ python -m vflash.media.remake_footage finish work90/window.mp4 ready.mp4 --recei
 - `audio_delivery=source_aac_copy` 表示原声取自与准备回执匹配的完整 AAC 原件。静音或需要对齐的音轨独立处理。
 
 这两个字段只在对应路径生效时返回。接入真实模型时，将 `finish` 之后的第一个视频换成同画布、同帧数的模型结果。检查完成文件的首尾、快速运动和短暂遮挡。直接复用压缩包只能保留已有画面，无法恢复生成时丢失的笔画。
+
+
+## 在第一次编码前裁出正片 {#one-encode}
+
+以第 1 步为例，模型看见 512 × 512 的 90 帧。需要交付的只有从纵坐标 112 开始的 512 × 288 共 72 帧。对单个完整镜头，保留全尺寸输入和引导图，把下列选择交给[推理请求](./remake#prepared-edit)。
+
+```python
+import json
+from dataclasses import replace
+from pathlib import Path
+from vflash.media.remake_window import Window
+
+window = Window.read(json.loads(Path("prepared/window.json").read_text()))
+assert window.visible.shape == (512, 288, 72)
+request = replace(request, soundtrack="silent", visible_picture=window.visible)
+```
+
+使用含 ImageCropV2 和 ImageFromBatch 节点的运行时。仅在有边距或补尾时才分别需要它们。采样和解码保持不变，保存的无声视频只含正片。将生成结果另存为 take-visible.mp4 后执行下列命令。
+
+```bash
+python -m vflash.media.remake_footage finish take-visible.mp4 final.mp4 --receipt prepared/window.json --visible-picture --original-audio prepared/window.mp4
+ffprobe -v error -show_entries stream=codec_type,width,height,duration,nb_frames -of json final.mp4
+```
+
+确认 `picture_delivery=model_h264_copy`，并核对第 0、71 帧和声音。裁切发生在像素仍未压缩时。画面包复用依旧需要通过格式与时钟检查。完整输出保留原方式，勿对其加此开关。仅凭尺寸不能判断内容，保留原请求、窗口和完成记录。运行[方块示例](./remake#visible-picture)可验证恢复。

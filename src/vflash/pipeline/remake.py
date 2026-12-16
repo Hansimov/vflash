@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from vflash.media.remake_window import valid_canvas
+from vflash.media.remake_window import VisiblePicture, valid_canvas
 from vflash.pipeline.remake_inputs import bind_inputs
 from vflash.pipeline.remake_text import (
     PreparedRemakeText,
@@ -126,6 +126,14 @@ class RemakeRequest:
     # "source" uses the prepared video clock; a WAV starts at frame zero.
     audio_condition: Path | Literal["source"] | None = None
     motion_cues: tuple[RemakeMotionCue, ...] = ()
+    # Optional terminal take. The full input, conditioning and sampling canvas stay intact.
+    visible_picture: VisiblePicture | None = None
+
+    @property
+    def saved_shape(self):
+        if self.visible_picture is not None:
+            return self.visible_picture.shape
+        return self.width, self.height, self.frames
 
     def __post_init__(self):
         if (
@@ -182,6 +190,16 @@ class RemakeRequest:
             raise ValueError(
                 "Use bounded, distinct motion observations on the source window clock"
             )
+        if self.visible_picture is not None:
+            if (
+                not isinstance(self.visible_picture, VisiblePicture)
+                or self.soundtrack != "silent"
+                or self.prefix is not None
+            ):
+                raise ValueError(
+                    "A visible picture needs a standalone window with separate audio"
+                )
+            self.visible_picture.check(self.width, self.height, self.frames)
         for ref in self.references:
             ref.__post_init__()
         pins = [ref.frame for ref in self.references if ref.frame is not None]
@@ -198,7 +216,7 @@ class RemakeRequest:
             raise ValueError(
                 "Half-size source conditioning requires an aligned large edit canvas"
             )
-        if any(frame >= self.frames for frame in pins):
+        if any(frame >= self.saved_shape[2] for frame in pins):
             raise ValueError("Use target frames inside this window")
         if pins and len(pins) < len(self.references) and len(set(pins)) != len(pins):
             raise ValueError("Each timed scene picture must own a distinct frame")
@@ -251,7 +269,7 @@ def remake_graph(
     graph = _network(request, inputs, prompt)
     latent = _condition(graph, request, inputs, prompt)
     _sampler(graph, request, latent)
-    _delivery(graph, request.soundtrack, output_prefix)
+    _delivery(graph, request, output_prefix)
     return graph
 
 
@@ -393,14 +411,36 @@ def _sampler(graph, request, latent):
     )
 
 
-def _delivery(graph, soundtrack, prefix):
+def _delivery(graph, request, prefix):
     # Conditioning a motion with audio does not require decoding model audio.
     graph["17"] = _node("VAEDecode", samples=["16", 0], vae=["5", 0])
+    image = ["17", 0]
+    view = request.visible_picture
+    if view is not None:
+        # Operate on the single VAE decode, before the first lossy encode.
+        # The crop is a view. Select the active batch only after dropping the margins.
+        if (view.width, view.height) != (request.width, request.height):
+            graph["40"] = _node(
+                "ImageCropV2",
+                image=image,
+                crop_region={
+                    "x": view.left,
+                    "y": view.top,
+                    "width": view.width,
+                    "height": view.height,
+                },
+            )
+            image = ["40", 0]
+        if view.frames < request.frames:
+            graph["41"] = _node(
+                "ImageFromBatch", image=image, batch_index=0, length=view.frames
+            )
+            image = ["41", 0]
     tracks = {}
-    if soundtrack == "preserve":
+    if request.soundtrack == "preserve":
         graph["18"] = _node("VAEDecodeAudio", samples=["16", 0], vae=["6", 0])
         tracks["audio"] = ["18", 0]
-    graph["19"] = _node("CreateVideo", images=["17", 0], fps=24.0, **tracks)
+    graph["19"] = _node("CreateVideo", images=image, fps=24.0, **tracks)
     graph["20"] = _node(
         "SaveVideo", video=["19", 0], filename_prefix=prefix, format="mp4", codec="h264"
     )

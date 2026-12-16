@@ -254,12 +254,17 @@ def finish_remake_window(
     receipt: dict,
     *,
     original_audio: Path | None = None,
+    visible_picture: bool = False,
     cancel_check=None,
 ) -> dict:
     """Deliver the active picture and its matching sound in a single encode."""
     _new_output(output)
     window = Window.read(receipt)
-    rendered, tracks = window.inspect(model_output, cancel_check)
+    if type(visible_picture) is not bool:
+        raise ValueError("Choose the full or visible model output explicitly")
+    rendered, tracks = window.inspect(model_output, cancel_check, cropped=visible_picture)
+    if visible_picture and tracks:
+        raise ValueError("A visible model output must contain picture only")
     inputs = _input(model_output)
     audio_path = model_output
     stream = "0:a:0"
@@ -300,7 +305,9 @@ def finish_remake_window(
         rendered,
         length=active,
         bounds=(0, active),
-        crop=(x, y, window.width - w - x, window.height - h - y),
+        crop=(0, 0, 0, 0)
+        if visible_picture
+        else (x, y, window.width - w - x, window.height - h - y),
     )
     picture = PicturePlan.compose([part], (w, h), copy_verified=True)
     _publish(output, window, inputs, picture, sound, cancel_check, cropped=True)

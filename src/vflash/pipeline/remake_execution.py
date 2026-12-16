@@ -116,16 +116,17 @@ def _artifact(entry, output_directory, prefix, request, cancel_check):
     ):
         raise RemakeExecutionError("The runtime returned an unowned result path")
     video, audio = probe_normalized_video(path, cancel_check)
+    width, height, frames = request.saved_shape
     if (video["width"], video["height"], int(video["nb_frames"])) != (
-        request.width,
-        request.height,
-        request.frames,
+        width,
+        height,
+        frames,
     ) or bool(audio) != (request.soundtrack == "preserve"):
         raise RemakeExecutionError("The saved result differs from its frozen media contract")
     return path, {
-        "frames": request.frames,
-        "width": request.width,
-        "height": request.height,
+        "frames": frames,
+        "width": width,
+        "height": height,
         "fps": 24,
         "has_audio": bool(audio),
         "bytes": path.stat().st_size,

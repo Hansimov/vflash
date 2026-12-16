@@ -1,5 +1,9 @@
 # Upgrade to Vflash 0.36
 
+## 0.38.0
+
+Standalone edits can now drop margins and tail padding before encoding. The full input, cue positions, sampling and decoding are unchanged. Opt into silent visible output, recover against the same request and saved dimensions, and restore sound separately. Full windows remain the default. [Single encoding](../guide/source-window#one-encode) · [Run and recover](../guide/remake#visible-picture)
+
 ## 0.37.0
 
 Sample selected video at exact display times. Reuse H.264 packets for complete, aligned model results while choosing audio independently. See the [picture and soundtrack example](../guide/source-window).

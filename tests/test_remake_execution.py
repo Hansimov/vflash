@@ -15,7 +15,8 @@ import pytest
 from PIL import Image
 
 from vflash.cancellation import GenerationCancelled
-from vflash.pipeline.remake import RemakeReference, RemakeRequest
+from vflash.media.remake_window import VisiblePicture
+from vflash.pipeline.remake import RemakeReference, RemakeRequest, remake_graph
 from vflash.pipeline.remake_execution import (
     LocalRemakeRuntime,
     RemakeExecutionError,
@@ -110,7 +111,30 @@ def model_server(media, *, mode="complete"):
             directory = outputs / prefix
             directory.mkdir()
             result = directory / "video_00001_.mp4"
-            if mode == "silent_copy":
+            if mode == "visible":
+                picture = request.visible_picture
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-i",
+                        str(request.source),
+                        "-vf",
+                        f"crop={picture.width}:{picture.height}:{picture.left}:{picture.top}",
+                        "-frames:v",
+                        str(picture.frames),
+                        "-an",
+                        "-c:v",
+                        "libx264",
+                        "-threads",
+                        "2",
+                        str(result),
+                    ],
+                    check=True,
+                    timeout=20,
+                )
+            elif mode == "silent_copy":
                 subprocess.run(
                     [
                         "ffmpeg",
@@ -479,3 +503,108 @@ def test_three_second_example_recovers_offline_and_binds_the_actual_files(
             demo.recover(root, root / "other.mp4")
         source.write_bytes(original)
     assert not (root / "other.mp4").exists()
+
+
+def test_visible_picture_owns_only_the_saved_shape_and_recovery(tmp_path, media):
+    base, inputs, outputs = media
+    crop = VisiblePicture(470, 476, 73, left=4, top=2)
+    request = replace(base, visible_picture=crop)
+    options = dict(
+        input_directory=inputs, output_directory=outputs, execution_directory=tmp_path / "run"
+    )
+    with model_server((request, inputs, outputs), mode="visible") as (runtime, stop, state):
+        saved = execute_remake(request, runtime=runtime, stop_runtime=stop, **options)
+        assert (
+            saved["media"]["width"],
+            saved["media"]["height"],
+            saved["media"]["frames"],
+        ) == crop.shape
+        graph = state["posts"][0]["prompt"]
+        assert graph["11"]["inputs"]["frames"] == 90
+        assert graph["40"]["inputs"] == {
+            "image": ["17", 0],
+            "crop_region": {"x": 4, "y": 2, "width": 470, "height": 476},
+        }
+        assert graph["41"]["inputs"] == {"image": ["40", 0], "batch_index": 0, "length": 73}
+        assert graph["19"]["inputs"]["images"] == ["41", 0]
+    assert recover_completed_remake(request, **options)["artifact"] == saved["artifact"]
+    for variant in (base, replace(request, visible_picture=replace(crop, left=6))):
+        with pytest.raises(RemakeExecutionError, match="graph"):
+            recover_completed_remake(variant, **options)
+
+
+def test_visible_picture_rejects_full_take_and_incompatible_bindings(tmp_path, media):
+    base, inputs, outputs = media
+    for args in [
+        (471, 480, 60),
+        (480, 480, 91),
+        (478, 480, 90, 4),
+        (480, 480, False),
+        (480, 0, 90),
+    ]:
+        with pytest.raises(ValueError):
+            replace(base, visible_picture=VisiblePicture(*args))
+    crop = VisiblePicture(480, 480, 60)
+    with pytest.raises(ValueError):
+        replace(base, visible_picture=crop, soundtrack="preserve")
+    with pytest.raises(ValueError):
+        replace(base, visible_picture=crop, references=(replace(base.references[0], frame=60),))
+    request = replace(base, visible_picture=crop)
+    graph = remake_graph(request, input_directory=inputs, output_prefix="preview")
+    assert "40" not in graph and graph["41"]["inputs"]["image"] == ["17", 0]
+    with (
+        model_server(media) as (runtime, stop, _),
+        pytest.raises(RemakeExecutionError, match="media contract"),
+    ):
+        execute_remake(
+            request,
+            input_directory=inputs,
+            output_directory=outputs,
+            execution_directory=tmp_path / "bad",
+            runtime=runtime,
+            stop_runtime=stop,
+        )
+
+
+def test_finish_visible_picture_keeps_video_packets_and_uses_receipt_audio(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import remake_example as demo
+
+    root = tmp_path / "media"
+    demo.prepare(root)
+    request, paths, _ = demo.example(root, visible_picture=True)
+    assert demo.inspect(root, visible_picture=True)["saved_shape"] == [480, 480, 72]
+    args = request, paths["input_directory"], paths["output_directory"]
+    with model_server(args, mode="visible") as (runtime, stop, _):
+        result = demo.run(root, runtime=runtime, stop_runtime=stop, visible_picture=True)
+    output = root / "finish.mp4"
+    with pytest.raises(RemakeExecutionError):
+        demo.recover(root, output)
+    demo.recover(root, output, visible_picture=True)
+
+    def video(path):
+        return subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-map",
+                "0:v:0",
+                "-c",
+                "copy",
+                "-f",
+                "data",
+                "-",
+            ],
+            timeout=20,
+        )
+
+    assert video(output) == video(result["artifact"])
+    from vflash.media.probe import probe_normalized_video
+
+    stream, tracks = probe_normalized_video(output)
+    assert int(stream["nb_frames"]) == 72 and len(tracks) == 1

@@ -280,8 +280,14 @@ def export_frames(source, directory, receipt, frames=None, *, events=()):
     return rows
 
 
-def finish_window(model_output, output, receipt, original_audio=None):
-    return finish_remake_window(model_output, output, receipt, original_audio=original_audio)
+def finish_window(model_output, output, receipt, original_audio=None, *, visible_picture=False):
+    return finish_remake_window(
+        model_output,
+        output,
+        receipt,
+        original_audio=original_audio,
+        visible_picture=visible_picture,
+    )
 
 
 def main():
@@ -330,6 +336,11 @@ def main():
         help="Times on the untrimmed source clock",
     )
     finish.add_argument(
+        "--visible-picture",
+        action="store_true",
+        help="Expect the silent take already cropped and trimmed by the model graph.",
+    )
+    finish.add_argument(
         "--original-audio",
         type=Path,
         help="Use the paired window or the receipt-bound whole AAC source.",
@@ -361,7 +372,11 @@ def main():
         )
     else:
         result = finish_window(
-            args.window, args.output, json.loads(args.receipt.read_text()), args.original_audio
+            args.window,
+            args.output,
+            json.loads(args.receipt.read_text()),
+            args.original_audio,
+            visible_picture=args.visible_picture,
         )
     print(json.dumps(result, indent=2))
 

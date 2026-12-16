@@ -94,6 +94,42 @@ def require_audio_coverage(track, frames, *, path=None, cancel_check=None):
 
 
 @dataclass(frozen=True)
+class VisiblePicture:
+    """Unpadded result, on the 24 Hz model clock and in model pixel coordinates."""
+
+    width: int
+    height: int
+    frames: int
+    left: int = 0
+    top: int = 0
+
+    def __post_init__(self):
+        edges = (self.left, self.top, self.width, self.height)
+        if (
+            any(type(n) is not int or n < 0 or n % 2 for n in edges)
+            or not self.width
+            or not self.height
+            or type(self.frames) is not int
+            or not 1 <= self.frames <= 345
+        ):
+            raise ValueError(
+                "Expected even visible dimensions and a positive content frame count"
+            )
+
+    def check(self, width, height, frames):
+        if (
+            self.left + self.width > width
+            or self.top + self.height > height
+            or self.frames > frames
+        ):
+            raise ValueError("Content rectangle or duration exceeds the prepared window")
+
+    @property
+    def shape(self):
+        return self.width, self.height, self.frames
+
+
+@dataclass(frozen=True)
 class Window:
     width: int
     height: int
@@ -121,14 +157,17 @@ class Window:
             or receipt.get("soundtrack") not in {"preserve", "silent"}
             or not isinstance(rect, list)
             or len(rect) != 4
-            or any(type(n) is not int or n < 0 or n % 2 for n in rect)
             or receipt.get("padding_frames", frames - active) != frames - active
         ):
             raise ValueError("Invalid prepared window receipt")
-        x, y, w, h = rect
-        if not w or not h or x + w > width or y + h > height:
-            raise ValueError("Content rectangle must be inside the prepared canvas")
-        return cls(width, height, frames, active, tuple(rect), receipt["soundtrack"])
+        window = cls(width, height, frames, active, tuple(rect), receipt["soundtrack"])
+        window.visible.check(width, height, frames)
+        return window
+
+    @property
+    def visible(self):
+        x, y, w, h = self.rect
+        return VisiblePicture(w, h, self.active, x, y)
 
     @property
     def preserve(self):
@@ -137,9 +176,7 @@ class Window:
     def inspect(self, path, cancel_check=None, *, cropped=False, complete=False):
         """Check exactly one file in its role. Audio may live in another input."""
         video, tracks = probe_normalized_video(path, cancel_check)
-        expected = (
-            (*self.rect[2:], self.active) if cropped else (self.width, self.height, self.frames)
-        )
+        expected = self.visible.shape if cropped else (self.width, self.height, self.frames)
         if (video["width"], video["height"], int(video["nb_frames"])) != expected:
             raise ValueError(
                 "The receipt and prepared window must share a valid canvas and clock"

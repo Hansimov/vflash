@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from vflash.media.remake_footage import finish_window, prepare_window, verify_original
+from vflash.media.remake_window import Window
 from vflash.pipeline.remake import RemakeReference, RemakeRequest, remake_graph
 from vflash.pipeline.remake_execution import execute_remake, recover_completed_remake
 
@@ -77,7 +78,7 @@ def prepare(root):
     (root / "prompt.txt").write_text(PROMPT, encoding="utf-8")
 
 
-def example(root):
+def example(root, *, visible_picture=False):
     inputs = root / "input"
     receipt = json.loads((inputs / "window.json").read_bytes())
     source = inputs / "window.mp4"
@@ -94,6 +95,7 @@ def example(root):
         soundtrack="silent",
         audio_condition=None,
         attention="veda-r2va",
+        visible_picture=Window.read(receipt).visible if visible_picture else None,
     )
     paths = dict(
         input_directory=inputs,
@@ -103,13 +105,14 @@ def example(root):
     return request, paths, receipt
 
 
-def inspect(root):
-    request, paths, receipt = example(root)
+def inspect(root, *, visible_picture=False):
+    request, paths, receipt = example(root, visible_picture=visible_picture)
     graph = remake_graph(
         request, input_directory=paths["input_directory"], output_prefix="preview"
     )
     return {
         "canvas": [request.width, request.height],
+        "saved_shape": list(request.saved_shape),
         "seed": request.seed,
         "visible_frames": receipt["content_frames"],
         "model_frames": request.frames,
@@ -122,18 +125,24 @@ def inspect(root):
     }
 
 
-def run(root, *, runtime, stop_runtime, cancel_check=None):
+def run(root, *, runtime, stop_runtime, cancel_check=None, visible_picture=False):
     """Use the caller's existing local runtime and its own confirmed stop callback."""
-    request, paths, _ = example(root)
+    request, paths, _ = example(root, visible_picture=visible_picture)
     return execute_remake(
         request, **paths, runtime=runtime, stop_runtime=stop_runtime, cancel_check=cancel_check
     )
 
 
-def recover(root, destination):
-    request, paths, receipt = example(root)
+def recover(root, destination, *, visible_picture=False):
+    request, paths, receipt = example(root, visible_picture=visible_picture)
     result = recover_completed_remake(request, **paths)
-    finish_window(Path(result["artifact"]), destination, receipt, original_audio=request.source)
+    finish_window(
+        Path(result["artifact"]),
+        destination,
+        receipt,
+        original_audio=request.source,
+        visible_picture=visible_picture,
+    )
     return {"video": str(destination), "frames": receipt["content_frames"]}
 
 
@@ -142,15 +151,20 @@ def main():
     parser.add_argument("action", choices=("prepare", "inspect", "recover"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--visible-picture",
+        action="store_true",
+        help="Save only the active picture in the model graph",
+    )
     args = parser.parse_args()
     if args.action == "recover":
         if not args.output:
             parser.error("recover requires a new --output path")
-        result = recover(args.directory, args.output)
+        result = recover(args.directory, args.output, visible_picture=args.visible_picture)
     else:
         if args.action == "prepare":
             prepare(args.directory)
-        result = inspect(args.directory)
+        result = inspect(args.directory, visible_picture=args.visible_picture)
     print(json.dumps(result, indent=2))
 
 

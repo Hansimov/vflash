@@ -7,7 +7,7 @@ Run this three-second round trip on a CPU. It produces a model window, editable 
 Install FFmpeg and FFprobe. These commands install the frame-selection dependencies and make five seconds of footage with a tone. You can substitute your own H.264 MP4.
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.37.0/vflash-0.37.0-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.38.0/vflash-0.38.0-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -103,3 +103,28 @@ Read the two optional receipt fields independently.
 - `audio_delivery=source_aac_copy` means the original AAC track was restored from the complete take bound to this preparation receipt. Muting and audio alignment remain independent.
 
 Each field appears only for its corresponding copy path. For a real edit, replace the first video after `finish` with the model result at the same canvas size and frame count. Check the beginning, end, fast motion and brief occlusions. Packet reuse preserves the rendered image. It cannot recover strokes already lost during generation.
+
+
+## Trim before the first encode {#one-encode}
+
+In step 1 the model sees 90 pictures at 512 × 512. The audience needs 72 pictures at 512 × 288 starting at row 112. For a standalone shot, keep the full input and guides. Apply this choice to the [prepared request](./remake#prepared-edit).
+
+```python
+import json
+from dataclasses import replace
+from pathlib import Path
+from vflash.media.remake_window import Window
+
+window = Window.read(json.loads(Path("prepared/window.json").read_text()))
+assert window.visible.shape == (512, 288, 72)
+request = replace(request, soundtrack="silent", visible_picture=window.visible)
+```
+
+Use a runtime with ImageCropV2 for margins and ImageFromBatch for repeated tail frames. Each node is used only when needed. Sampling and decoding stay unchanged. Save the silent result as take-visible.mp4 and finish the take.
+
+```bash
+python -m vflash.media.remake_footage finish take-visible.mp4 final.mp4 --receipt prepared/window.json --visible-picture --original-audio prepared/window.mp4
+ffprobe -v error -show_entries stream=codec_type,width,height,duration,nb_frames -of json final.mp4
+```
+
+Check for `picture_delivery=model_h264_copy`, inspect frames 0 and 71 and listen to the recording. Cropping happens on uncompressed pixels. Packet reuse still depends on format and timing checks. Omit the switch for a full output. Size alone cannot identify content. Keep the request, paired window and completion record. Try the [moving square](./remake#visible-picture) to test recovery.
