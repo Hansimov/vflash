@@ -4,6 +4,12 @@ Use Remake when an existing shot supplies the action and timing. Prepare an `edi
 
 For a phone clip, screen recording or non-24-fps input, follow [prepare and finish footage](./source-window). Keep the preparation receipt to remove model padding after the edit.
 
+## Decide what each input controls
+
+The source supplies movement. A painted full scene specifies the picture at a particular instant. A standalone photo describes the subject or finish. Pinning a white-background catalog photo at frame zero tells the model to start on that white background.
+
+[Select positions by action](./source-window#positions) to retain the beginning and end plus one or two observations. Split at cuts. For a surface change, inspect lines and reflections outside the painted region before running inference.
+
 ## Pass a prepared edit to the engine {#prepared-edit}
 
 Choose the source interval and the edit mode before creating a `RemakeRequest`. Keep a copy of the decisions and the source-window receipt alongside the result. These bindings also work when a planner chose the edit from a brief.
@@ -30,7 +36,7 @@ Decode the finished file and check both its picture count and soundtrack against
 Install the wheel’s `remake-client` extra for the caller. Provision the local Comfy runtime separately using [Viggle’s pinned setup](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md), ComfyUI revision `355cd6b14c92c19ac3188fe528e47a3f21ef5178`, the premerged INT8 model for the selected mode and its original VAEs. Register the Vflash conditioning nodes in that environment.
 
 ```bash
-git clone --branch v0.35.1 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.36.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -244,7 +250,7 @@ deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
 
 Install PyTorch, Diffusers, Transformers, OpenCV and safetensors. The model directory contains the MuseTalk 1.5 UNet config and FP16 safetensors, the SD ft-mse VAE, Whisper Tiny and the YuNet 2023mar detector. Retain the upstream model licenses. [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 
-Download these upstream revisions. Run the preparation example with the three local model directories and the detector to create the directory accepted by `deliver`. Conversion runs on the CPU and needs PyTorch and safetensors. [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.35.1/prepare_recorded_speech.py)
+Download these upstream revisions. Run the preparation example with the three local model directories and the detector to create the directory accepted by `deliver`. Conversion runs on the CPU and needs PyTorch and safetensors. [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.36.0/prepare_recorded_speech.py)
 
 ```bash
 python prepare_recorded_speech.py --musetalk ./MuseTalk --vae ./sd-vae-ft-mse \

@@ -1,101 +1,75 @@
-# Prepare footage and finish an edited window
+# Take one action from a source clip to delivery
 
-Use the released Python package with FFmpeg and FFprobe on your path. Times are relative to the source picture’s start. This example takes three seconds from an H.264 MP4 longer than four seconds, preserves its composition on a square model canvas, then removes padding for delivery.
+Run this three-second round trip on a CPU. It produces a model window, editable PNGs tied to the original timeline and a cropped preview. Use it to check timing before you spend GPU time. For an actual edit, substitute the [Remake result](./remake#prepared-edit) in step 4.
 
-## Try the workflow with a local test clip
+## 1 Choose a continuous take
 
-If you have no footage to hand, generate this five-second test pattern with a tone. Its moving edges make padding, stretching and the end of the selected interval easy to inspect. You can also use your own H.264 file.
-
-```bash
-ffmpeg -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 \
-  -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
-```
-
-## Prepare three seconds of footage
+Install FFmpeg and FFprobe. These commands install the frame-selection dependencies and make five seconds of footage with a tone. You can substitute your own H.264 MP4.
 
 ```bash
-python -m vflash.media.remake_footage prepare source.mp4 prepared \
-  --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.36.0/vflash-0.36.0-py3-none-any.whl"
+ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
+python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
 
-The new directory contains `window.mp4` and `window.json`. Keep them together. Preparing again with the same directory leaves both files untouched. The saved SHA-256 identifies the original prepared file when you export reference frames or restore its soundtrack.
+Start time is relative to the first displayed picture. The interval includes its start and excludes its end. An off-grid cut uses the picture already on screen. Keep `window.mp4` beside `window.json`. The digest distinguishes takes with identical dimensions. Choose a new directory on each run.
 
-For a square-pixel 16:9 source, the picture fills a 512 × 288 rectangle at `[0,112,512,288]`. Three seconds contain 72 frames. The shortest model window needs 90 frames, so the final picture is repeated 18 times. Display rotation and sample aspect are accounted for before fitting the image. Model windows use lengths of `5 + 17k` between 90 and 345 frames.
+| Check | Value in this example | What it means |
+| --- | --- | --- |
+| Source interval | 1 to 4 seconds | Align action and sound here |
+| Visible rectangle | 512 × 288 at (0,112) | Display rotation and pixel aspect are applied before fitting |
+| Content | 72 frames at 24 fps | Positions 0–71 are valid |
+| Model window | 90 frames at 512 × 512 | The last 18 pictures repeat with silence |
+| Delivery | 72 frames at 512 × 288 | Border and tail padding removed |
 
-Use `--soundtrack preserve` for footage with an audio track. The selected sound retains its timing relative to the picture. Model padding is silent. Use `silent` for sources without sound. Choose new output paths.
+A model window has 90–345 frames on the `5 + 17k` grid. Split material longer than 14.375 seconds by shot and keep a receipt per window. A delayed track keeps its leading silence. Choose `--soundtrack silent` for a source without audio.
 
-### Deliver a replacement soundtrack
+## 2 Choose one to four positions {#positions}
 
-For a review cut with a separate music or narration file, first make one source with the picture and the chosen sound. This example assumes the soundtrack starts with the video and is at least as long as the picture. The video stream is copied unchanged.
+Pick one command. Each writes to its own new directory so you can compare selections.
 
 ```bash
-ffmpeg -i performance.mp4 -i narration.wav -map 0:v:0 -map 1:a:0 \
-  -c:v copy -c:a aac -shortest with-narration.mp4
-python -m vflash.media.remake_footage prepare with-narration.mp4 spoken-window \
-  --width 512 --height 512 --duration 3 --soundtrack preserve
+python -m vflash.media.remake_footage frames prepared/window.mp4 events --receipt prepared/window.json --events 18 43
+python -m vflash.media.remake_footage frames prepared/window.mp4 suggested --receipt prepared/window.json --auto
+python -m vflash.media.remake_footage frames prepared/window.mp4 exact --receipt prepared/window.json --frames 43 0 71
+python -m vflash.media.remake_footage frames prepared/window.mp4 clock --receipt prepared/window.json --source-times 2.25 1
 ```
 
-The prepared window owns the audio clock. After editing its picture, restore the sound from that same window and trim the model padding:
+| Selection | Use it when | Expected result |
+| --- | --- | --- |
+| `--events` | You observed a key action and want both endpoints | 0, 18, 43, 71. With more than two internal events, the selector ranks the remaining observations by how much their pictures depart from interpolation |
+| `--auto` | You want a first set of frames to inspect | Samples thumbnails every six frames and looks for sustained local changes relative to both neighbors. A static shot may yield only the endpoints |
+| `--frames` | You know the positions or need an open slot for a product photo | Manifest order is 43, 0, 71 |
+| `--source-times` | Notes refer to the original take | 2.25 seconds minus the 1 second trim lands on frame 30. Two times mapping to one frame are rejected |
+
+Automatic selection cannot identify contact, speech or object identity. A brief light, a logo emerging from occlusion or the tick of a watch may need an explicit pin. Thumbnails choose times only. The PNGs come from the full model canvas. Keep cuts, generated history and repeated padding outside the selection interval.
+
+## 3 Guide the edit
+
+Read `events/frames.json` and inspect the corresponding PNGs. Work on copies, retaining all 512 × 512 pixels including the bars.
+
+- **Post-production**. Change the signal lights as a train passes through a tunnel. Inspect the instant they light up, the obstruction and their reappearance. Check reflections in motion and listen for wheel sounds at the joints.
+- **Product shot**. Change the front panel of a sliding storage drawer. Check the handle, seams and printed name. Select three explicit frames if you need the fourth slot for a material photograph.
+
+Set `RemakeRequest.frames` to the receipt’s `model_frames`. Bind each painted scene to its manifest `frame`. Leave a separate appearance photo unpinned. Both roles share four slots. Follow [Remake](./remake) to generate a complete window.
+
+## 4 Deliver and listen {#delivery}
+
+Use the prepared source as a stand-in to check timing. For an edit, replace only the first filename after `finish` with the model output.
 
 ```bash
-python -m vflash.media.remake_footage finish model-result.mp4 finished.mp4 \
-  --receipt spoken-window/window.json --original-audio spoken-window/window.mp4
+python -m vflash.media.remake_footage finish prepared/window.mp4 review.mp4 --receipt prepared/window.json --original-audio prepared/window.mp4
+ffprobe -v error -show_entries stream=codec_type,width,height,nb_frames,duration -of json review.mp4
 ```
 
-Listen to a distinct syllable or beat near each end of `finished.mp4`. For the three-second selection above, both picture and sound should end at three seconds. The intermediate model window can be longer.
+Use `--original-audio` to restore the matching track after a silent or truncated model output. Omit it to use the model file’s own track when the receipt requires sound. Decoded samples must cover the selected interval continuously. Encoded silence counts as coverage. Older standalone receipts still check geometry and duration. Only paired receipts with a digest identify the original file.
 
-## Extract reference pictures on the model canvas
+Listen near both ends. Pause between pins and inspect occlusions, reflections, lettering and motion continuity. Keep the intermediates. For a second edit, prepare the delivery again and use its new frame numbers.
 
-Use the prepared video and its matching receipt to export frames 0, 30 and 60. Frame numbers start at zero on the 24 fps model clock and must fall inside the actual content.
+### Music or narration
+
+This example assumes that the replacement starts at zero and covers the entire picture. Keep the video stream and start step 1 with the resulting file.
 
 ```bash
-python -m vflash.media.remake_footage frames prepared/window.mp4 pins --receipt prepared/window.json --frames 0 30 60
+ffmpeg -n -i source.mp4 -i narration.wav -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -shortest narrated.mp4
 ```
-
-The resulting `frames.json` lists the pictures in the order requested. Each PNG includes the entire model canvas and its padding. Paint the desired appearance on these pictures and pass the recorded index as `RemakeReference(path, frame=n)`.
-
-## Edit and deliver
-
-Use `prepared/window.mp4` as the source for [Remake](./remake). Set the request’s `model_frames` value (the Python request field is `frames`), width and height from the receipt. Prepare pinned target pictures on the same full model canvas. After the executor writes its complete result, run:
-
-```bash
-vflash finish-remake-window edited-window.mp4 result.mp4 --receipt prepared/window.json
-ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate,nb_frames -of json result.mp4
-```
-
-The example delivers 512 × 288 pixels, 72 frames at 24 fps. To verify the conversion before running a model, give the finish command the prepared `window.mp4` as input. Finishing re-encodes the content rectangle. Keep the model output and receipt for later exports. The calling application owns ordering and joining multiple windows.
-
-## Verify audio coverage or use the original sound
-
-The footage module decodes the audio through the last content frame. Encoded silence counts as covered time. To restore a missing or truncated track, supply the window from the same preparation. Its digest ties the audio to the original selected interval.
-
-```bash
-python -m vflash.media.remake_footage finish edited-window.mp4 checked.mp4 --receipt prepared/window.json
-python -m vflash.media.remake_footage finish edited-window.mp4 original-sound.mp4 --receipt prepared/window.json --original-audio prepared/window.mp4
-```
-
-Earlier receipts from `vflash prepare-remake-source` remain usable. They record geometry and timing. To distinguish original files across similarly sized clips, create a paired directory with the `prepare` command above.
-
-## Use a delivered clip for a second edit
-
-After replacing a presenter, you can use the delivered MP4 for a change of setting. Read the frame rate, frame count and duration of its video track first. Converting back to a source frame rate can move the end of the final displayed frame.
-
-```bash
-ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate,nb_frames,duration -of json checked.mp4
-python -m vflash.media.remake_footage prepare checked.mp4 second-window --width 512 --height 512 --soundtrack preserve
-```
-
-This prepares the next window from the beginning of the delivered clip. Use `--soundtrack silent` for a silent result. Use `second-window/window.mp4` and its new receipt for the next execution. Frames exported here belong to this second window. Compare both delivered edits with the original at the same playback times to check head turns, hands crossing the face and product positions.
-
-### Choose frames on the original source clock
-
-For a 15-second brief delivered across several windows, mark the entrance, turn and final pose on the original clip. If a prepared window starts at 7.5 seconds, the pose at source time 8.75 seconds is window frame 30. With 0.31.1 or later, select it directly:
-
-```bash
-python -m vflash.media.remake_footage prepare input.mp4 late-window \
-  --start 7.5 --duration 3 --width 512 --height 512 --soundtrack silent
-python -m vflash.media.remake_footage frames late-window/window.mp4 late-pins \
-  --receipt late-window/window.json --source-times 8.75 7.5
-```
-
-The exporter writes the selected frame, window seconds and source seconds in the requested order. The interval includes its start and excludes its end. Use an appearance photo without a time pin for the subject’s clothes or product shape. A pinned picture represents the complete edited scene at its actual time.

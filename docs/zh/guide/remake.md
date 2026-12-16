@@ -4,6 +4,12 @@
 
 录屏、手机实拍或非 24 fps 素材可直接按[准备源片与导出成片](./source-window)处理。保存准备凭据，编辑完成后用它移除模型补帧和画布补边。
 
+## 先分清三种输入
+
+一段窗内运动来自原片，指定时刻的样子来自重绘的完整画面，独立的外观照片描述材质或主体。三者各有自己的位置。把商品白底图钉在第零帧，会让模型在开头看到一整幅白底商品照。
+
+[按动作选帧](./source-window#positions)可以先保留首尾，再补一到两个观察到的时刻。如果画面里有剪切，分镜处理。指定颜色或材质时，先检查未重绘区域的线条和反射，再启动推理。
+
 ## 将已解析的编辑交给引擎 {#prepared-edit}
 
 先选定源片区间和编辑方式，再创建 `RemakeRequest`。把这些选择、源片窗口回执和成片一起保存。上层应用根据创作说明自动选路后，也可以按下表传入结果。
@@ -30,7 +36,7 @@ python -m vflash.media.remake_footage frames prepared/window.mp4 pins --receipt 
 调用端安装 `remake-client` 扩展。按 [Viggle 固定版本说明](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md)单独配置本机 Comfy 环境，使用 ComfyUI 修订 `355cd6b14c92c19ac3188fe528e47a3f21ef5178`、所选模式的预合并 INT8 模型及原版 VAE，并在该环境注册 Vflash 条件节点。
 
 ```bash
-git clone --branch v0.35.1 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.36.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -245,7 +251,7 @@ deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
 
 使用 PyTorch、Diffusers、Transformers、OpenCV 和 safetensors。模型目录包含 MuseTalk 1.5 的 UNet 配置和 FP16 safetensors 权重、SD ft-mse VAE、Whisper Tiny 和 YuNet 2023mar。保留各原作者的模型许可。 [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 
-从上游模型库取下列固定版本。下载发行附件中的准备脚本，传入三个本地模型目录和检测器，得到可交给 `deliver` 的模型目录。转换在 CPU 上执行，需安装 PyTorch 和 safetensors。 [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.35.1/prepare_recorded_speech.py)
+从上游模型库取下列固定版本。下载发行附件中的准备脚本，传入三个本地模型目录和检测器，得到可交给 `deliver` 的模型目录。转换在 CPU 上执行，需安装 PyTorch 和 safetensors。 [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.36.0/prepare_recorded_speech.py)
 
 ```bash
 python prepare_recorded_speech.py --musetalk ./MuseTalk --vae ./sd-vae-ft-mse \

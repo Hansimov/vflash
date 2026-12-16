@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vflash"
-version = "0.35.1"
+version = "0.36.0"
 description = "A hardware-specialized MiniMax H3 inference engine with explicit GPU profiles"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -21,7 +21,7 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-remake-client = ["Pillow>=13,<14"]
+remake-client = ["Pillow>=13,<14", "numpy>=2.3,<2.4"]
 qad = ["flashinfer-python==0.6.18"]
 weight-io = ["zstandard>=0.25,<0.26"]
 gpu = [
@@ -46,7 +46,7 @@ pipeline = [
   "einops==0.8.2",
   "PyYAML==6.0.3",
 ]
-dev = ["httpx>=0.28,<0.29", "pre-commit>=4.0", "pytest>=8.3", "ruff>=0.12", "Pillow>=13,<14"]
+dev = ["httpx>=0.28,<0.29", "pre-commit>=4.0", "pytest>=8.3", "ruff>=0.12", "Pillow>=13,<14", "numpy>=2.3,<2.4"]
 restoration = ["ftfy>=6.3,<7", "opencv-python-headless>=4.11,<5"]
 
 [project.scripts]

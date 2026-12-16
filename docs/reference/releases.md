@@ -1,4 +1,12 @@
-# Upgrade to Vflash 0.35
+# Upgrade to Vflash 0.36
+
+## 0.36.0
+
+Choose positions, recover the matching audio and deliver one continuous take on the same clock.
+
+- [Automatic selection and event times](../guide/source-window#positions) add `--auto` and `--events`. The `remake-client` extra now includes NumPy and Pillow. The base wheel retains an empty dependency list.
+- Extract multiple pictures by presentation time in one pass. Preparation aligns audio and picture in one filter graph. Delivery reads the paired track directly.
+- [Remake](../guide/remake) binds validated inputs before graph assembly. Existing version 1 receipts, graph node identities, execution directories and recovery procedures remain supported.
 
 ## 0.35.1
 

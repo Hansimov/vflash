@@ -6,16 +6,14 @@ The original H3 FL2VA premerged INT8 models remain separate from Pika/Larry reci
 """
 
 import re
-import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from vflash.media.probe import probe_normalized_video
-from vflash.media.remake_source import valid_canvas
+from vflash.media.remake_window import valid_canvas
+from vflash.pipeline.remake_inputs import bind_inputs
 from vflash.pipeline.remake_text import (
     PreparedRemakeText,
-    owned_text,
     segment_digest,
     text_segments,
 )
@@ -248,70 +246,72 @@ def remake_graph(
     ):
         raise ValueError("An owned input directory and relative output prefix are required")
 
-    def owned(path, video=False):
-        resolved = path.resolve(strict=True)
-        extensions = {".mp4"} if video else {".png", ".jpg", ".jpeg", ".webp"}
-        if (
-            path.is_symlink()
-            or not path.is_file()
-            or not resolved.is_relative_to(directory)
-            or path.suffix.lower() not in extensions
-            or not 0 < path.stat().st_size <= (2 * 1024**3 if video else 64 * 1024**2)
-        ):
-            raise ValueError(
-                "All model inputs must remain regular files in the owned directory"
-            )
-        return resolved.relative_to(directory).as_posix()
-
-    source_name = owned(request.source, True)
-
-    def clock(path, interval=None):
-        video, audio = probe_normalized_video(path, cancel_check, history_interval=interval)
-        if (video["width"], video["height"]) != (request.width, request.height):
-            raise ValueError("Prepared source/history must match the declared canvas")
-        return int(video["nb_frames"]), bool(audio)
-
-    source_frames, has_audio = clock(request.source)
-    if source_frames != request.frames:
-        raise ValueError("Prepared source must contain every declared model frame")
-    if request.prefix:
-        owned(request.prefix.take, True)
-        interval = (request.prefix.start, request.prefix.frames)
-        if clock(request.prefix.take, interval)[0] < sum(interval):
-            raise ValueError("The generated take does not cover its complete history interval")
-    from PIL import Image
-
-    for ref in request.references:
-        owned(ref.path)
-        with Image.open(ref.path) as picture:
-            if getattr(picture, "n_frames", 1) != 1:
-                raise ValueError("Provide one still image per reference")
-            width, height = picture.size
-            if picture.getexif().get(274) in (5, 6, 7, 8):
-                width, height = height, width
-        if (
-            min(width, height) < 32
-            or max(width, height) > 4096
-            or not 0.25 <= width / height <= 4
-            or (ref.frame is not None and (width, height) != (request.width, request.height))
-            or (
-                ref.frame is None
-                and (
-                    min(width, height) != min(request.width, request.height)
-                    or width % 32
-                    or height % 32
-                )
-            )
-        ):
-            raise ValueError(
-                "Prepare reference geometry explicitly; target pins cannot stretch"
-            )
-
-    def node(kind, **inputs):
-        return {"class_type": kind, "inputs": inputs}
-
     prompt = _timed_prompt(request.prompt, request.motion_cues)
-    conditioning = dict(
+    inputs = bind_inputs(request, directory, cancel_check)
+    graph = _network(request, inputs, prompt)
+    latent = _condition(graph, request, inputs, prompt)
+    _sampler(graph, request, latent)
+    _delivery(graph, request.soundtrack, output_prefix)
+    return graph
+
+
+def _node(kind, **inputs):
+    return {"class_type": kind, "inputs": inputs}
+
+
+def _network(request, inputs, prompt):
+    """Resolve model and text branches before binding source conditioning."""
+    if request.prepared_text is None:
+        text = _node(
+            "CLIPLoader",
+            clip_name="qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            type="minimax",
+        )
+    else:
+        text = _node(
+            "VFlashRemakePreparedText",
+            file=inputs.text,
+            sha256=request.prepared_text.sha256,
+            segments=segment_digest(
+                text_segments(prompt, request.frames, len(request.references))
+            ),
+        )
+    graph = {
+        "1": _node(
+            "UNETLoader",
+            unet_name=f"viggle_remake_{request.mode}_pruned_int8_convrot.safetensors",
+            weight_dtype="default",
+        ),
+        "4": text,
+        "5": _node("VAELoader", vae_name="minimax_h3_video_vae_fp16.safetensors"),
+        "6": _node("VAELoader", vae_name="minimax_h3_audio_vae_fp32.safetensors"),
+    }
+    model = "1"
+    schedule = SIGMAS[request.mode]
+    if request.distillation == "fl2v-v1.2-4step":
+        # Only the pure turbo delta belongs on the premerged task model.
+        graph["24"] = _node(
+            "LoraLoaderBypassModelOnly",
+            model=[model, 0],
+            lora_name=DISTILLATION_ADAPTER,
+            strength_model=1.0,
+        )
+        model = "24"
+        schedule = DISTILLATION_SIGMAS
+    graph["3"] = _node(
+        "RemakeKeyframeUntil", model=[model, 0], keyframe_until=request.keyframe_until
+    )
+    graph["15"] = _node("ManualSigmas", sigmas=schedule)
+    return graph
+
+
+def _condition(graph, request, inputs, prompt):
+    """Keep attachment order independent of frame order and appearance roles."""
+    graph["7"] = _node("LoadVideo", file=inputs.source)
+    graph["8"] = _node("GetVideoComponents", video=["7", 0])
+    frames = [ref.frame for ref in request.references]
+    selective = None in frames and any(frame is not None for frame in frames)
+    options = dict(
         clip=["4", 0],
         vae=["5", 0],
         audio_vae=["6", 0],
@@ -319,154 +319,57 @@ def remake_graph(
         prompt=prompt,
         frames=request.frames,
         short_edge=min(request.width, request.height),
-        pins=", ".join(str(ref.frame) for ref in request.references if ref.frame is not None),
-    )
-    selective = any(ref.frame is None for ref in request.references) and any(
-        ref.frame is not None for ref in request.references
+        pins="" if selective else ", ".join(str(n) for n in frames if n is not None),
     )
     if selective:
-        conditioning["pins"] = ""
-        conditioning["reference_frames"] = ",".join(
-            "-" if ref.frame is None else str(ref.frame) for ref in request.references
-        )
-    audio_file = None
-    if isinstance(request.audio_condition, Path):
-        path = request.audio_condition
-        if (
-            path.is_symlink()
-            or not path.resolve(strict=True).is_relative_to(directory)
-            or not path.is_file()
-            or path.suffix.lower() != ".wav"
-            or not 0 < path.stat().st_size <= 128 * 1024**2
-        ):
-            raise ValueError("Use a bounded PCM WAV in the owned input directory")
-        try:
-            with wave.open(str(path), "rb") as recording:
-                if (
-                    recording.getnchannels() not in (1, 2)
-                    or recording.getnframes() < 1
-                    or not 8000 <= recording.getframerate() <= 192000
-                    or recording.getsampwidth() not in (1, 2, 3, 4)
-                ):
-                    raise ValueError("Use mono or stereo PCM for the recorded performance")
-        except (wave.Error, EOFError) as exc:
-            raise ValueError("The recorded performance must be a readable PCM WAV") from exc
-        audio_file = path.resolve().relative_to(directory).as_posix()
-        conditioning["audio"] = ["35", 0]
+        options["reference_frames"] = ",".join("-" if n is None else str(n) for n in frames)
+    if inputs.recording is not None:
+        graph["35"] = _node("LoadAudio", audio=inputs.recording)
+        options["audio"] = ["35", 0]
     elif request.soundtrack == "preserve" or request.audio_condition == "source":
-        if request.audio_condition == "source" and not has_audio:
-            raise ValueError("The selected source has no recorded performance")
-        conditioning["audio"] = ["8", 1]
-    graph = {
-        "1": node(
-            "UNETLoader",
-            unet_name=(f"viggle_remake_{request.mode}_pruned_int8_convrot.safetensors"),
-            weight_dtype="default",
-        ),
-        "3": node("RemakeKeyframeUntil", model=["1", 0], keyframe_until=request.keyframe_until),
-        "4": node(
-            "CLIPLoader",
-            clip_name="qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-            type="minimax",
-        ),
-        "5": node("VAELoader", vae_name="minimax_h3_video_vae_fp16.safetensors"),
-        "6": node("VAELoader", vae_name="minimax_h3_audio_vae_fp32.safetensors"),
-        "7": node("LoadVideo", file=source_name),
-        "8": node("GetVideoComponents", video=["7", 0]),
-        "11": node(
-            "VFlashRemakeCanvas"
-            if request.reuse_source_encoding
-            or selective
-            or min(request.width, request.height) > 736
-            else "RemakeConditioning",
-            **conditioning,
-        ),
-        "12": node("RemakeNoise", positive=["11", 0], seed=request.seed),
-        "13": node("BasicGuider", model=["3", 0], conditioning=["11", 0]),
-        "14": node("KSamplerSelect", sampler_name="euler"),
-        "15": node("ManualSigmas", sigmas=SIGMAS[request.mode]),
-        "16": node(
-            "SamplerCustomAdvanced",
-            noise=["12", 0],
-            guider=["13", 0],
-            sampler=["14", 0],
-            sigmas=["15", 0],
-            latent_image=["11", 1],
-        ),
-        "17": node("VAEDecode", samples=["16", 0], vae=["5", 0]),
-        "18": node("VAEDecodeAudio", samples=["16", 0], vae=["6", 0]),
-        "19": node("CreateVideo", images=["17", 0], audio=["18", 0], fps=24.0),
-        "20": node(
-            "SaveVideo",
-            video=["19", 0],
-            filename_prefix=output_prefix,
-            format="mp4",
-            codec="h264",
-        ),
-    }
-    if audio_file is not None:
-        graph["35"] = node("LoadAudio", audio=audio_file)
+        options["audio"] = ["8", 1]
     if request.reuse_source_encoding:
-        graph["27"] = node(
+        graph["27"] = _node(
             "VFlashRemakeSourceCache",
             vae=["5", 0],
             source=["8", 0],
             half_size=request.half_size_source_reference,
         )
-        graph["11"]["inputs"]["source_cache"] = ["27", 0]
+        options["source_cache"] = ["27", 0]
     if request.half_size_source_reference:
-        graph["11"]["inputs"]["half_size_source_reference"] = True
-    if request.prepared_text is not None:
-        graph["4"] = node(
-            "VFlashRemakePreparedText",
-            file=owned_text(request.prepared_text.path, directory),
-            sha256=request.prepared_text.sha256,
-            segments=segment_digest(
-                text_segments(prompt, request.frames, len(request.references))
-            ),
-        )
-    if request.distillation == "fl2v-v1.2-4step":
-        # The diffusion file already contains Remake's task adapter. Add only
-        # the pure FL2V turbo delta, never a fused Remake+turbo task LoRA.
-        graph["24"] = node(
-            "LoraLoaderBypassModelOnly",
-            model=["1", 0],
-            lora_name=DISTILLATION_ADAPTER,
-            strength_model=1.0,
-        )
-        graph["3"]["inputs"]["model"] = ["24", 0]
-        graph["15"]["inputs"]["sigmas"] = DISTILLATION_SIGMAS
-    for index, ref in enumerate(request.references, 1):
-        ident = str(index + 8) if index <= 2 else str(index + 30)
-        graph[ident] = node("LoadImage", image=owned(ref.path))
-        graph["11"]["inputs"][f"ref_{index}"] = [ident, 0]
+        options["half_size_source_reference"] = True
+    for index, path in enumerate(inputs.pictures, 1):
+        ident = ("9", "10", "33", "34")[index - 1]
+        graph[ident] = _node("LoadImage", image=path)
+        options[f"ref_{index}"] = [ident, 0]
+    canvas = request.reuse_source_encoding or selective or options["short_edge"] > 736
+    graph["11"] = _node("VFlashRemakeCanvas" if canvas else "RemakeConditioning", **options)
+    latent = ["11", 1]
     if request.prefix is not None:
-        graph["21"] = node("LoadVideo", file=owned(request.prefix.take, True))
-        graph["22"] = node("GetVideoComponents", video=["21", 0])
-        graph["23"] = node(
+        graph["21"] = _node("LoadVideo", file=inputs.history)
+        graph["22"] = _node("GetVideoComponents", video=["21", 0])
+        graph["23"] = _node(
             "RemakePrefix",
             vae=["5", 0],
-            latent=["11", 1],
+            latent=latent,
             prefix=["22", 0],
             prefix_frames=request.prefix.frames,
             prefix_at=request.prefix.start,
         )
-        graph["16"]["inputs"]["latent_image"] = ["23", 0]
-    if request.source_mask is not None:
-        mask_name = owned(request.source_mask)
-        with Image.open(request.source_mask) as mask:
-            if mask.size != (request.width, request.height):
-                raise ValueError("The source mask must match the prepared canvas")
-        graph["25"] = node("LoadImage", image=mask_name)
-        graph["26"] = node(
-            "VFlashRemakeSourceMask",
-            positive=["11", 0],
-            latent=graph["16"]["inputs"]["latent_image"],
-            edit_mask=["25", 0],
+        latent = ["23", 0]
+    if inputs.mask is not None:
+        graph["25"] = _node("LoadImage", image=inputs.mask)
+        graph["26"] = _node(
+            "VFlashRemakeSourceMask", positive=["11", 0], latent=latent, edit_mask=["25", 0]
         )
-        graph["16"]["inputs"]["latent_image"] = ["26", 0]
+        latent = ["26", 0]
+    return latent
+
+
+def _sampler(graph, request, latent):
+    model = "3"
     if request.attention == "veda-r2va":
-        graph["30"] = node(
+        graph["30"] = _node(
             "VedaSparseAttention",
             model=["3", 0],
             predictor="minimax_h3_r2va_veda_preview_fp8.safetensors",
@@ -476,10 +379,28 @@ def remake_graph(
             full_attention_steps="",
             verbose=False,
         )
-        graph["13"]["inputs"]["model"] = ["30", 0]
-    if request.soundtrack == "silent":
-        # The original conditioning still holds clean zero audio latents; the
-        # decoded silence is unnecessary and must not introduce a faint waveform.
-        del graph["18"]
-        del graph["19"]["inputs"]["audio"]
-    return graph
+        model = "30"
+    graph["12"] = _node("RemakeNoise", positive=["11", 0], seed=request.seed)
+    graph["13"] = _node("BasicGuider", model=[model, 0], conditioning=["11", 0])
+    graph["14"] = _node("KSamplerSelect", sampler_name="euler")
+    graph["16"] = _node(
+        "SamplerCustomAdvanced",
+        noise=["12", 0],
+        guider=["13", 0],
+        sampler=["14", 0],
+        sigmas=["15", 0],
+        latent_image=latent,
+    )
+
+
+def _delivery(graph, soundtrack, prefix):
+    # Conditioning a motion with audio does not require decoding model audio.
+    graph["17"] = _node("VAEDecode", samples=["16", 0], vae=["5", 0])
+    tracks = {}
+    if soundtrack == "preserve":
+        graph["18"] = _node("VAEDecodeAudio", samples=["16", 0], vae=["6", 0])
+        tracks["audio"] = ["18", 0]
+    graph["19"] = _node("CreateVideo", images=["17", 0], fps=24.0, **tracks)
+    graph["20"] = _node(
+        "SaveVideo", video=["19", 0], filename_prefix=prefix, format="mp4", codec="h264"
+    )

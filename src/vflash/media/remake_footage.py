@@ -4,7 +4,6 @@ Window frame numbers use the prepared 24 fps clock. Original-source times use th
 """
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -12,29 +11,21 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from vflash.media.probe import MP4_INPUT, probe_normalized_video, run_media_command
-
-
-def prepared_identity(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def verify_original(path, receipt):
-    expected = receipt.get("prepared_window_sha256")
-    if expected is not None and (
-        not isinstance(expected, str)
-        or len(expected) != 64
-        or prepared_identity(path) != expected
-    ):
-        raise ValueError("Use the exact source window saved with this preparation receipt")
+from vflash.media.motion import source_anchor_frames
+from vflash.media.remake_source import finish_remake_window, prepare_remake_source, valid_canvas
+from vflash.media.remake_window import (
+    Window,
+    prepared_identity,
+    verify_original,
+)
+from vflash.media.remake_window import require_audio_coverage as require_audio_coverage
+from vflash.media.source_pictures import source_pictures
 
 
 def prepare_window(
     source, directory, *, width, height, start="0", duration=None, soundtrack="preserve"
 ):
     """Publish the model window together with its original-source identity and crop receipt."""
-    from vflash.media.remake_source import prepare_remake_source
 
     if directory.exists() or directory.is_symlink():
         raise FileExistsError(directory)
@@ -162,7 +153,6 @@ def prepare_appearance(source, output, receipt):
 
 
 def _appearance_edge(receipt):
-    from vflash.media.remake_source import valid_canvas
 
     width, height = receipt.get("width"), receipt.get("height")
     if type(width) is not int or type(height) is not int or not valid_canvas(width, height):
@@ -205,79 +195,8 @@ def _fit_appearance(rgb, output, edge):
     return {"width": canvas[0], "height": canvas[1], "content_rect": [x, y, *real]}
 
 
-def require_audio_coverage(track, frames, *, path=None, cancel_check=None):
-    """Check the selected picture interval against the audio presentation clock."""
-    tick = Fraction(track["time_base"])
-    start = int(track["start_pts"]) * tick
-    end = start + int(track["duration_ts"]) * tick
-    tolerance = max(tick, Fraction(1, 1000))
-    if abs(start) > tolerance or end + tolerance < Fraction(frames, 24):
-        raise ValueError(
-            "The preserved soundtrack does not cover the selected picture interval"
-        )
-    if path is None:
-        return
-    # In MP4 a missing run of AAC packets can be represented as a single
-    # long packet duration. Only decoded sample counts prove audible coverage.
-    stop = Fraction(frames, 24)
-    sample_rate = int(track["sample_rate"])
-    if sample_rate <= 0:
-        raise ValueError("A positive audio sample rate is required")
-    decoded = run_media_command(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            *MP4_INPUT,
-            "-select_streams",
-            "a:0",
-            "-read_intervals",
-            f"%+{float(stop) + 0.1:.6f}",
-            "-show_frames",
-            "-show_entries",
-            "frame=pts,nb_samples",
-            "-of",
-            "json",
-            str(path.absolute()),
-        ],
-        timeout=30,
-        cancel_check=cancel_check,
-    )
-    covered = Fraction(0)
-    for frame in json.loads(decoded.stdout)["frames"]:
-        pts, count = frame.get("pts"), frame.get("nb_samples")
-        if not isinstance(pts, int) or not isinstance(count, int) or count <= 0:
-            raise ValueError("Decoded audio lacks a usable sample clock")
-        begin = pts * tick
-        if begin > covered + tolerance:
-            break
-        covered = max(covered, begin + Fraction(count, sample_rate))
-        if covered + tolerance >= stop:
-            return
-    raise ValueError(
-        f"Decoded audio covers only {float(covered):.3f}s of continuous picture time"
-    )
-
-
 def window_geometry(path, receipt):
-    from vflash.media.remake_source import valid_canvas
-
-    video, tracks = probe_normalized_video(path)
-    active, frames = receipt.get("content_frames"), receipt.get("model_frames")
-    if (
-        receipt.get("version") != 1
-        or receipt.get("fps") != 24
-        or type(active) is not int
-        or type(frames) is not int
-        or not 1 <= active <= frames <= 345
-        or frames < 90
-        or (frames - 5) % 17
-        or not valid_canvas(receipt.get("width"), receipt.get("height"))
-        or (video["width"], video["height"], int(video["nb_frames"]))
-        != (receipt["width"], receipt["height"], frames)
-    ):
-        raise ValueError("The receipt and prepared window must share a valid canvas and clock")
-    return tracks
+    return Window.read(receipt).inspect(path)[1]
 
 
 def frames_at_source_times(receipt, times):
@@ -307,9 +226,24 @@ def frames_at_source_times(receipt, times):
     return frames
 
 
-def export_frames(source, directory, receipt, frames):
-    window_geometry(source, receipt)
+def export_frames(source, directory, receipt, frames=None, *, events=()):
+    """Export explicit pins or suggest scene positions on one continuous take."""
+    if frames is not None and events:
+        raise ValueError("Use explicit frames or action observations separately")
+    video, _ = Window.read(receipt).inspect(source)
     verify_original(source, receipt)
+    if frames is None:
+        frames = source_anchor_frames(
+            source,
+            0,
+            receipt["content_frames"],
+            directory=directory.parent,
+            short_events=True,
+            short_end_anchor=True,
+            distinct_events=True,
+            observed_frames=tuple(events),
+            prioritize_observations=True,
+        )
     if (
         not 1 <= len(frames) <= 4
         or len(set(frames)) != len(frames)
@@ -318,39 +252,8 @@ def export_frames(source, directory, receipt, frames):
         raise ValueError("Choose one to four distinct frames inside the selected content")
     if directory.exists():
         raise FileExistsError(directory)
-    with TemporaryDirectory(prefix=".vflash-pins-", dir=directory.parent) as tmp:
-        root = Path(tmp)
-        selected = sorted(frames)
-        expression = "+".join(f"eq(n\\,{n})" for n in selected)
-        run_media_command(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-nostdin",
-                "-n",
-                "-xerror",
-                *MP4_INPUT,
-                "-threads",
-                "2",
-                "-i",
-                str(source.absolute()),
-                "-map",
-                "0:v:0",
-                "-an",
-                "-vf",
-                "select=" + expression,
-                "-fps_mode",
-                "passthrough",
-                "-frames:v",
-                str(len(selected)),
-                "-threads",
-                "1",
-                str(root / "picture-%02d.png"),
-            ],
-            timeout=60,
-        )
-        files = {frame: root / f"picture-{i:02d}.png" for i, frame in enumerate(selected, 1)}
+    with source_pictures(source, video, frames, directory=directory.parent) as files:
+        root = next(iter(files.values())).parent
         rows = [
             {"frame": n, "file": f"frame-{n:03d}.png", "window_seconds": n / 24} for n in frames
         ]
@@ -359,8 +262,6 @@ def export_frames(source, directory, receipt, frames):
                 row["source_seconds"] = float(
                     Fraction(str(receipt["source_start_seconds"])) + Fraction(row["frame"], 24)
                 )
-        if any(not path.is_file() or not path.stat().st_size for path in files.values()):
-            raise ValueError("The decoder did not produce every requested frame")
         manifest = root / "frames.json"
         manifest.write_text(json.dumps(rows, indent=2) + "\n")
         directory.mkdir()
@@ -380,60 +281,7 @@ def export_frames(source, directory, receipt, frames):
 
 
 def finish_window(model_output, output, receipt, original_audio=None):
-    from vflash.media.remake_source import finish_remake_window
-
-    tracks = window_geometry(model_output, receipt)
-    if original_audio is not None:
-        if receipt.get("soundtrack") != "preserve":
-            raise ValueError("The preparation receipt must request preserved audio")
-        tracks = window_geometry(original_audio, receipt)
-        verify_original(original_audio, receipt)
-    if receipt.get("soundtrack") == "preserve":
-        if not tracks:
-            raise ValueError("A preserved soundtrack is required")
-        require_audio_coverage(
-            tracks[0], receipt["content_frames"], path=original_audio or model_output
-        )
-    if output.exists() or output.is_symlink() or output.suffix.lower() != ".mp4":
-        raise ValueError("Choose a new MP4 file")
-    with TemporaryDirectory(prefix=".vflash-delivery-", dir=output.parent) as tmp:
-        root = Path(tmp)
-        source = model_output
-        if original_audio is not None:
-            source = root / "window.mp4"
-            run_media_command(
-                [
-                    "ffmpeg",
-                    "-v",
-                    "error",
-                    "-nostdin",
-                    "-n",
-                    *MP4_INPUT,
-                    "-i",
-                    str(model_output.absolute()),
-                    *MP4_INPUT,
-                    "-i",
-                    str(original_audio.absolute()),
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "1:a:0",
-                    "-c",
-                    "copy",
-                    "-map_metadata",
-                    "-1",
-                    str(source),
-                ],
-                timeout=60,
-            )
-        result = root / "export.mp4"
-        details = finish_remake_window(source, result, receipt)
-        if receipt["soundtrack"] == "preserve":
-            require_audio_coverage(
-                probe_normalized_video(result)[1][0], details["frames"], path=result
-            )
-        os.link(result, output)
-    return details
+    return finish_remake_window(model_output, output, receipt, original_audio=original_audio)
 
 
 def main():
@@ -460,6 +308,18 @@ def main():
         command.add_argument("output", type=Path)
         command.add_argument("--receipt", type=Path, required=True)
     selection = frames.add_mutually_exclusive_group(required=True)
+    selection.add_argument(
+        "--auto",
+        action="store_true",
+        help="Suggest up to four positions in one continuous shot",
+    )
+    selection.add_argument(
+        "--events",
+        type=int,
+        nargs="+",
+        metavar="FRAME",
+        help="Include both ends and prioritize these observed action frames",
+    )
     selection.add_argument(
         "--frames", type=int, nargs="+", help="Frame numbers on the prepared window clock"
     )
@@ -490,11 +350,13 @@ def main():
     elif args.action == "frames":
         receipt = json.loads(args.receipt.read_text())
         selected = (
-            args.frames
-            if args.frames is not None
-            else frames_at_source_times(receipt, args.source_times)
+            frames_at_source_times(receipt, args.source_times)
+            if args.source_times is not None
+            else args.frames
         )
-        result = export_frames(args.window, args.output, receipt, selected)
+        result = export_frames(
+            args.window, args.output, receipt, selected, events=args.events or ()
+        )
     else:
         result = finish_window(
             args.window, args.output, json.loads(args.receipt.read_text()), args.original_audio
