@@ -36,7 +36,7 @@ python -m vflash.media.remake_footage frames prepared/window.mp4 pins --receipt 
 调用端安装 `remake-client` 扩展。按 [Viggle 固定版本说明](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md)单独配置本机 Comfy 环境，使用 ComfyUI 修订 `355cd6b14c92c19ac3188fe528e47a3f21ef5178`、所选模式的预合并 INT8 模型及原版 VAE，并在该环境注册 Vflash 条件节点。
 
 ```bash
-git clone --branch v0.38.0 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.39.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -189,6 +189,35 @@ ffprobe -v error -show_entries stream=codec_type,nb_frames,duration -of json sho
 
 成片包含 72 帧和三秒原声。输入与目标图仍按完整窗口准备。已有生成历史、需要模型生成声音，或需要完整窗口继续编辑时，沿用上面的完整输出。恢复时必须选择原来的方式，不能互换。详见[非正方形画面和单次编码](./source-window#one-encode)。
 
+### 39 帧的动作需要解码多久 {#short-take}
+
+在新目录试一个 1.625 秒的动作。先完成[运行环境](#准备执行环境)的安装，并在运行服务器的 Python 环境安装同一版 wheel。重启已加载旧版节点的进程。下面的准备和检查只使用 CPU。
+
+```bash
+python scripts/remake_example.py prepare closeup --short-take
+python scripts/remake_example.py inspect closeup --short-take
+```
+
+检查三张图分别位于第 0、19、38 帧。`model_frames=90` 是条件与采样长度。`planned_decode_frames=56` 包含末段混合所需的后续信息。`saved_shape=[480,480,39]` 是磁盘上的交付尺寸。使用[完整示例](#motion-example)里已有的本地服务与停止回调。
+
+```python
+from pathlib import Path
+from scripts.remake_example import run
+from vflash.pipeline.remake_execution import LocalRemakeRuntime
+
+receipt = run(Path("closeup"), runtime=LocalRemakeRuntime(runtime_owner.endpoint),
+              stop_runtime=runtime_owner.stop_and_confirm, short_take=True)
+```
+
+```bash
+python scripts/remake_example.py recover closeup --short-take --output closeup.mp4
+ffprobe -v error -show_entries stream=codec_type,nb_frames,duration -of json closeup.mp4
+```
+
+恢复时沿用原目录、原始图片、参数和执行回执。核对 39 帧画面与覆盖 1.625 秒的声音，尤其看最后四帧。切换回原编码、改动有效帧数或重新生成目标图时，另建执行目录。
+
+[计算解码范围，选择编码方式](./source-window#temporal-decode)
+
 ## 执行与恢复
 
 把上一页的 `prepared/window.mp4` 和 `prepared/window.json` 放入 Comfy 的输入目录。在同一画布上制作首帧的目标图 `edited-opening.png`，将六段式 H3 编辑提示词保存为当前目录的 `prompt.txt`。下面的商品编辑会从准备凭据读取模型需要的帧数、画布和音轨。
@@ -274,7 +303,7 @@ deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
 
 使用 PyTorch、Diffusers、Transformers、OpenCV 和 safetensors。模型目录包含 MuseTalk 1.5 的 UNet 配置和 FP16 safetensors 权重、SD ft-mse VAE、Whisper Tiny 和 YuNet 2023mar。保留各原作者的模型许可。 [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 
-从上游模型库取下列固定版本。下载发行附件中的准备脚本，传入三个本地模型目录和检测器，得到可交给 `deliver` 的模型目录。转换在 CPU 上执行，需安装 PyTorch 和 safetensors。 [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.38.0/prepare_recorded_speech.py)
+从上游模型库取下列固定版本。下载发行附件中的准备脚本，传入三个本地模型目录和检测器，得到可交给 `deliver` 的模型目录。转换在 CPU 上执行，需安装 PyTorch 和 safetensors。 [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.39.0/prepare_recorded_speech.py)
 
 ```bash
 python prepare_recorded_speech.py --musetalk ./MuseTalk --vae ./sd-vae-ft-mse \

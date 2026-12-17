@@ -7,7 +7,7 @@ Run this three-second round trip on a CPU. It produces a model window, editable 
 Install FFmpeg and FFprobe. These commands install the frame-selection dependencies and make five seconds of footage with a tone. You can substitute your own H.264 MP4.
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.38.0/vflash-0.38.0-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.39.0/vflash-0.39.0-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -128,3 +128,31 @@ ffprobe -v error -show_entries stream=codec_type,width,height,duration,nb_frames
 ```
 
 Check for `picture_delivery=model_h264_copy`, inspect frames 0 and 71 and listen to the recording. Cropping happens on uncompressed pixels. Packet reuse still depends on format and timing checks. Omit the switch for a full output. Size alone cannot identify content. Keep the request, paired window and completion record. Try the [moving square](./remake#visible-picture) to test recovery.
+
+## Calculate the decode extent {#temporal-decode}
+
+H3 finalizes 17 frames per temporal group. Five more frames must blend with the following group until the actual end of the model window. Decoding two groups gives 39 frames, but the final frames would miss the contribution from group three. Decode that group too, then trim to 39.
+
+| Visible frames | Latent time positions | Decoded frames |
+| --- | ---: | ---: |
+| 1–17 | 7 | 22 |
+| 18–34 | 12 | 39 |
+| 35–51 | 17 | 56 |
+| 52–68 | 22 | 73 |
+| 69–90 | 27 | 90 |
+
+Inspect a 90-frame window with the following code. Both options are independent. They require a single take with `visible_picture` and a separate soundtrack.
+
+```python
+from dataclasses import replace
+from vflash.pipeline.remake_delivery import DecodeSpan
+
+plan = DecodeSpan(model_frames=90, visible_frames=39)
+assert (plan.tokens, plan.decoded_frames) == (17, 56)
+request = replace(request, soundtrack="silent", visible_picture=window.visible,
+                  decode_visible_prefix=True, visible_encoding="detail")
+```
+
+- `decode_visible_prefix=True` reduces work only at video decode. Sampling, visual references and audio conditioning stay complete. An unfamiliar temporal layout or latent shape falls back to a full decode. Savings depend on how many groups can be skipped.
+- `visible_encoding="detail"` uses bounded H.264 frame threading, the fast preset, CRF 17 and 8-bit sRGB with 4:2:0 chroma. Use it on the first encode for fine lines, engraving or fabric. Files can grow. The serving environment needs PyAV with libx264. A higher bitrate cannot restore previously lost detail or correct lettering changed by the model.
+- The defaults are full decoding and `"standard"` encoding. Recover a previous execution with its original options. Check pixels before encoding and the original audio track separately. Two MP4 hashes alone cannot tell you whether sampling, decoding or compression differed.

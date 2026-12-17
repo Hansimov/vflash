@@ -1,5 +1,9 @@
 # 升级到 Vflash 0.36
 
+## 0.39.0
+
+在独立短镜头中，保留完整采样和边界混合，按需减少 H3 解码量。细节编码可独立开启。沿用原选项恢复旧任务。[运行 39 帧示例](../guide/remake#short-take) · [按时长选择](../guide/source-window#temporal-decode)
+
 ## 0.38.0
 
 单个镜头可在编码前去除补边和补尾。完整输入、引导时刻、采样与解码保持不变。可选择生成无声正片，恢复时验证相同请求与输出尺寸，再单独合回原声。默认仍生成完整窗口。[一次编码](../guide/source-window#one-encode) · [生成和恢复](../guide/remake#visible-picture)

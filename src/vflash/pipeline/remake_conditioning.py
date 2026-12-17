@@ -6,6 +6,7 @@ This module neither detects regions nor composites decoded output pixels.
 """
 
 from vflash.pipeline.remake_canvas import VFlashRemakeCanvas, VFlashRemakeSourceCache
+from vflash.pipeline.remake_delivery import VFlashRemakeDecodePrefix, VFlashRemakeDetailVideo
 from vflash.pipeline.remake_text import VFlashRemakePreparedText
 
 
@@ -76,6 +77,8 @@ class VFlashRemakeSourceMask:
 
 
 NODE_CLASS_MAPPINGS = {
+    "VFlashRemakeDecodePrefix": VFlashRemakeDecodePrefix,
+    "VFlashRemakeDetailVideo": VFlashRemakeDetailVideo,
     "VFlashRemakeSourceMask": VFlashRemakeSourceMask,
     "VFlashRemakeCanvas": VFlashRemakeCanvas,
     "VFlashRemakeSourceCache": VFlashRemakeSourceCache,

@@ -608,3 +608,42 @@ def test_finish_visible_picture_keeps_video_packets_and_uses_receipt_audio(
 
     stream, tracks = probe_normalized_video(output)
     assert int(stream["nb_frames"]) == 72 and len(tracks) == 1
+
+
+def test_prefix_decode_and_detail_are_independent_and_recover_by_graph(tmp_path, media):
+    base, inputs, outputs = media
+    view = VisiblePicture(480, 480, 39)
+    plain = replace(base, visible_picture=view)
+    req = replace(plain, decode_visible_prefix=True, visible_encoding="detail")
+    options = dict(
+        input_directory=inputs, output_directory=outputs, execution_directory=tmp_path / "run"
+    )
+    with model_server((req, inputs, outputs), mode="visible") as (runtime, stop, state):
+        saved = execute_remake(req, runtime=runtime, stop_runtime=stop, **options)
+        graph = state["posts"][0]["prompt"]
+        assert graph["11"]["inputs"]["frames"] == 90
+        assert graph["42"]["inputs"] == dict(
+            samples=["16", 0], vae=["5", 0], model_frames=90, visible_frames=39
+        )
+        assert graph["17"]["inputs"]["samples"] == ["42", 0]
+        assert graph["19"] == {
+            "class_type": "VFlashRemakeDetailVideo",
+            "inputs": {"images": ["41", 0]},
+        }
+        assert graph["20"]["class_type"] == "SaveVideo"
+    assert recover_completed_remake(req, **options)["artifact"] == saved["artifact"]
+    for other in (
+        replace(req, visible_encoding="standard"),
+        replace(req, decode_visible_prefix=False),
+        plain,
+    ):
+        with pytest.raises(RemakeExecutionError, match="graph"):
+            recover_completed_remake(other, **options)
+    for bad in (
+        dict(decode_visible_prefix=True),
+        dict(visible_encoding="detail"),
+        dict(visible_encoding="other"),
+        dict(decode_visible_prefix=1),
+    ):
+        with pytest.raises(ValueError):
+            replace(base, **bad)

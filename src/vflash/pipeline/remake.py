@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from vflash.media.remake_window import VisiblePicture, valid_canvas
+from vflash.pipeline.remake_delivery import DecodeSpan
 from vflash.pipeline.remake_inputs import bind_inputs
 from vflash.pipeline.remake_text import (
     PreparedRemakeText,
@@ -128,6 +129,8 @@ class RemakeRequest:
     motion_cues: tuple[RemakeMotionCue, ...] = ()
     # Optional terminal take. The full input, conditioning and sampling canvas stay intact.
     visible_picture: VisiblePicture | None = None
+    decode_visible_prefix: bool = False
+    visible_encoding: Literal["standard", "detail"] = "standard"
 
     @property
     def saved_shape(self):
@@ -190,6 +193,15 @@ class RemakeRequest:
             raise ValueError(
                 "Use bounded, distinct motion observations on the source window clock"
             )
+        if (
+            type(self.decode_visible_prefix) is not bool
+            or self.visible_encoding not in ("standard", "detail")
+            or (
+                self.visible_picture is None
+                and (self.decode_visible_prefix or self.visible_encoding != "standard")
+            )
+        ):
+            raise ValueError("Decode and encoding options require a visible picture")
         if self.visible_picture is not None:
             if (
                 not isinstance(self.visible_picture, VisiblePicture)
@@ -413,9 +425,21 @@ def _sampler(graph, request, latent):
 
 def _delivery(graph, request, prefix):
     # Conditioning a motion with audio does not require decoding model audio.
-    graph["17"] = _node("VAEDecode", samples=["16", 0], vae=["5", 0])
-    image = ["17", 0]
     view = request.visible_picture
+    video = ["16", 0]
+    if request.decode_visible_prefix:
+        span = DecodeSpan(request.frames, view.frames)
+        if span.chunks < span.full_chunks:
+            graph["42"] = _node(
+                "VFlashRemakeDecodePrefix",
+                samples=video,
+                vae=["5", 0],
+                model_frames=request.frames,
+                visible_frames=view.frames,
+            )
+            video = ["42", 0]
+    graph["17"] = _node("VAEDecode", samples=video, vae=["5", 0])
+    image = ["17", 0]
     if view is not None:
         # Operate on the single VAE decode, before the first lossy encode.
         # The crop is a view. Select the active batch only after dropping the margins.
@@ -440,7 +464,10 @@ def _delivery(graph, request, prefix):
     if request.soundtrack == "preserve":
         graph["18"] = _node("VAEDecodeAudio", samples=["16", 0], vae=["6", 0])
         tracks["audio"] = ["18", 0]
-    graph["19"] = _node("CreateVideo", images=image, fps=24.0, **tracks)
+    if request.visible_encoding == "detail":
+        graph["19"] = _node("VFlashRemakeDetailVideo", images=image)
+    else:
+        graph["19"] = _node("CreateVideo", images=image, fps=24.0, **tracks)
     graph["20"] = _node(
         "SaveVideo", video=["19", 0], filename_prefix=prefix, format="mp4", codec="h264"
     )

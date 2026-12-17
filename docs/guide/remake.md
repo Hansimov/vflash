@@ -36,7 +36,7 @@ Decode the finished file and check both its picture count and soundtrack against
 Install the wheel’s `remake-client` extra for the caller. Provision the local Comfy runtime separately using [Viggle’s pinned setup](https://huggingface.co/Viggle/Viggle-Remake/blob/7e5be143702dd53b9154482de673b8519ed2d4d6/COMFYUI.md), ComfyUI revision `355cd6b14c92c19ac3188fe528e47a3f21ef5178`, the premerged INT8 model for the selected mode and its original VAEs. Register the Vflash conditioning nodes in that environment.
 
 ```bash
-git clone --branch v0.38.0 --depth 1 https://github.com/Hansimov/vflash.git
+git clone --branch v0.39.0 --depth 1 https://github.com/Hansimov/vflash.git
 cd vflash
 python -m pip install '.[remake-client]'
 ```
@@ -188,6 +188,35 @@ ffprobe -v error -show_entries stream=codec_type,nb_frames,duration -of json sho
 
 Expect 72 frames and three seconds of sound. Keep the inputs and targets on the full canvas. Use the full output above for history prefixes, model sound or subsequent edits that need the padded window. Recovery must use the original choice. See [non-square pictures and single encoding](./source-window#one-encode).
 
+### How much to decode for 39 frames {#short-take}
+
+Use a fresh directory for a 1.625-second motion. Install the same wheel in the client and the Python environment serving the graph. Restart the server if it has loaded earlier nodes. Preparation and inspection use only the CPU.
+
+```bash
+python scripts/remake_example.py prepare closeup --short-take
+python scripts/remake_example.py inspect closeup --short-take
+```
+
+The three pins land on frames 0, 19 and 38. `model_frames=90` covers conditioning and sampling. `planned_decode_frames=56` includes the next chunk needed to blend the tail. `saved_shape=[480,480,39]` describes the file on disk. Use the existing local runtime and stop callback from the [complete example](#motion-example).
+
+```python
+from pathlib import Path
+from scripts.remake_example import run
+from vflash.pipeline.remake_execution import LocalRemakeRuntime
+
+receipt = run(Path("closeup"), runtime=LocalRemakeRuntime(runtime_owner.endpoint),
+              stop_runtime=runtime_owner.stop_and_confirm, short_take=True)
+```
+
+```bash
+python scripts/remake_example.py recover closeup --short-take --output closeup.mp4
+ffprobe -v error -show_entries stream=codec_type,nb_frames,duration -of json closeup.mp4
+```
+
+Recover with the same directory, pictures, options and execution receipt. Inspect the last four frames and check that the sound covers all 1.625 seconds. Use another execution directory to change the encoder, visible duration or input pictures.
+
+[Calculate the decode extent and choose an encoder](./source-window#temporal-decode)
+
 ## Run once and recover
 
 Place the preceding guide’s `prepared/window.mp4` and `prepared/window.json` in the Comfy input directory. Edit the opening frame on that same canvas and save it there as `edited-opening.png`. Put the six-section H3 editing prompt in `prompt.txt` in your working directory. This product edit reads its frame count, canvas and soundtrack directly from the preparation receipt.
@@ -273,7 +302,7 @@ deliver(source, output, models, (SpeakerTurn(250, 3600, (420, 360)),))
 
 Install PyTorch, Diffusers, Transformers, OpenCV and safetensors. The model directory contains the MuseTalk 1.5 UNet config and FP16 safetensors, the SD ft-mse VAE, Whisper Tiny and the YuNet 2023mar detector. Retain the upstream model licenses. [MuseTalk](https://github.com/TMElyralab/MuseTalk) · [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 
-Download these upstream revisions. Run the preparation example with the three local model directories and the detector to create the directory accepted by `deliver`. Conversion runs on the CPU and needs PyTorch and safetensors. [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.38.0/prepare_recorded_speech.py)
+Download these upstream revisions. Run the preparation example with the three local model directories and the detector to create the directory accepted by `deliver`. Conversion runs on the CPU and needs PyTorch and safetensors. [MuseTalk 1.5](https://huggingface.co/TMElyralab/MuseTalk/tree/c9ac4cdcedcae22c186fbbf67261961e246c4760) · [SD ft-mse VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse/tree/31f26fdeee1355a5c34592e401dd41e45d25a493) · [Whisper Tiny](https://huggingface.co/openai/whisper-tiny/tree/169d4a4341b33bc18d8881c4b69c2e104e1cc0af) · [YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) · [prepare_recorded_speech.py](https://github.com/Hansimov/vflash/releases/download/v0.39.0/prepare_recorded_speech.py)
 
 ```bash
 python prepare_recorded_speech.py --musetalk ./MuseTalk --vae ./sd-vae-ft-mse \

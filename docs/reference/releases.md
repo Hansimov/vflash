@@ -1,5 +1,9 @@
 # Upgrade to Vflash 0.36
 
+## 0.39.0
+
+Reduce H3 decode work for standalone short takes while retaining full sampling and boundary blending. Enable detail encoding separately. Previous executions recover with their original options. [Run a 39-frame take](../guide/remake#short-take) · [Choose an extent](../guide/source-window#temporal-decode)
+
 ## 0.38.0
 
 Standalone edits can now drop margins and tail padding before encoding. The full input, cue positions, sampling and decoding are unchanged. Opt into silent visible output, recover against the same request and saved dimensions, and restore sound separately. Full windows remain the default. [Single encoding](../guide/source-window#one-encode) · [Run and recover](../guide/remake#visible-picture)

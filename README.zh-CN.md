@@ -2,9 +2,9 @@
 
 使用 PyTorch 和 Triton 的 MiniMax H3 音视频推理引擎。可以从文字或参考图生成带声音的 MP4、编辑源视频，或将推理会话集成到自己的服务中。
 
-[English](README.md) · [中文文档](https://hansimov.github.io/vflash/zh/) · [下载 0.38.0](https://github.com/Hansimov/vflash/releases/tag/v0.38.0)
+[English](README.md) · [中文文档](https://hansimov.github.io/vflash/zh/) · [下载 0.39.0](https://github.com/Hansimov/vflash/releases/tag/v0.39.0)
 
-**一次编码交付**　[单镜头操作指南](https://hansimov.github.io/vflash/zh/guide/source-window#one-encode)演示如何让模型看到完整画幅，在编码前去掉黑边和补尾，再接回原声。
+**给短镜头留足过渡帧。** [运行 39 帧示例](https://hansimov.github.io/vflash/zh/guide/remake#short-take)。保留完整的 90 帧动作条件和采样，按 H3 的交叠关系解码 56 帧，保存前 39 帧，再接回原声。
 
 ## 从任务开始
 
@@ -30,7 +30,7 @@ python -m vflash.media.remake_footage frames cut/window.mp4 plates --receipt cut
 ## 安装与选卡
 
 ```sh
-python -m pip install https://github.com/Hansimov/vflash/releases/download/v0.38.0/vflash-0.38.0-py3-none-any.whl
+python -m pip install https://github.com/Hansimov/vflash/releases/download/v0.39.0/vflash-0.39.0-py3-none-any.whl
 vflash doctor
 ```
 

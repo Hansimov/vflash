@@ -7,7 +7,7 @@
 准备 FFmpeg 和 FFprobe。下面的命令安装带选帧依赖的发行包，并生成一段五秒钟的有声测试素材。也可以换成自己的 H.264 MP4。
 
 ```bash
-python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.38.0/vflash-0.38.0-py3-none-any.whl"
+python -m pip install "vflash[remake-client] @ https://github.com/Hansimov/vflash/releases/download/v0.39.0/vflash-0.39.0-py3-none-any.whl"
 ffmpeg -v error -n -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p -c:a aac source.mp4
 python -m vflash.media.remake_footage prepare source.mp4 prepared --width 512 --height 512 --start 1 --duration 3 --soundtrack preserve
 ```
@@ -128,3 +128,31 @@ ffprobe -v error -show_entries stream=codec_type,width,height,duration,nb_frames
 ```
 
 确认 `picture_delivery=model_h264_copy`，并核对第 0、71 帧和声音。裁切发生在像素仍未压缩时。画面包复用依旧需要通过格式与时钟检查。完整输出保留原方式，勿对其加此开关。仅凭尺寸不能判断内容，保留原请求、窗口和完成记录。运行[方块示例](./remake#visible-picture)可验证恢复。
+
+## 计算需要解码的范围 {#temporal-decode}
+
+H3 每处理一组时间位置，前 17 帧可以写出，余下 5 帧要与下一组的开头混合。只有真正到达完整窗口末尾才能直接写出这 5 帧。若只想取 39 帧，解码两组恰好产生 39 帧，但最后几帧还缺少后一组的贡献。多保留一组，解码后再裁到 39 帧。
+
+| 正片帧数 | 解码使用的时间位置 | 解码帧数 |
+| --- | ---: | ---: |
+| 1–17 | 7 | 22 |
+| 18–34 | 12 | 39 |
+| 35–51 | 17 | 56 |
+| 52–68 | 22 | 73 |
+| 69–90 | 27 | 90 |
+
+用下面的代码检查 90 帧窗口。两个选项独立生效，都要求单个窗口、单独处理声音，并启用 `visible_picture`。
+
+```python
+from dataclasses import replace
+from vflash.pipeline.remake_delivery import DecodeSpan
+
+plan = DecodeSpan(model_frames=90, visible_frames=39)
+assert (plan.tokens, plan.decoded_frames) == (17, 56)
+request = replace(request, soundtrack="silent", visible_picture=window.visible,
+                  decode_visible_prefix=True, visible_encoding="detail")
+```
+
+- `decode_visible_prefix=True` 只缩短视频解码。采样、模型参考和声音条件保持完整。节点在执行时核对时间分块和张量形状，不匹配时沿用完整解码。可节省的时间取决于未使用的分块数量。
+- `visible_encoding="detail"` 使用有界的帧并行 H.264 编码，快速预设、CRF 17、8 位 sRGB 和 4:2:0 采样。适合在首次压缩时保留商品刻字、细线和纹理，文件可能增大。它需要服务环境的 PyAV 和 libx264。已有压缩失真和模型改错的文字无法靠提高码率修复。
+- 默认采用完整解码和 `"standard"` 编码。恢复已执行的任务时沿用原参数。比较实现时先核对编码前的画面和原始音轨，单看两个 MP4 的哈希值无法区分采样、解码和压缩差异。
