@@ -44,9 +44,41 @@ result = runtime.generate(
 
 独立音频推理会核对画面潜变量不变。模型仍可能误读台词或产生意外人声。请用实收音轨核对内容与时间。只适用于准备权重的 Pika 文字和首帧 Python 路径，参考图与 Remake 的音频接口各自独立。
 
+## 在启动 GPU 前准备实拍首帧 {#prepare-first-frame}
+
+Pika 通过首帧确定开场构图。传入的图片尺寸须与**模型画布**完全一致。即使第一帧，解码画面里的细小文字也可能变化。需要保留编号时，在描述中写清已核对的字样及其在物件上的位置，再沿整个镜头检查成片。
+
+[下载 CPU 示例](https://hansimov.github.io/vflash/prepare_first_frame.py)，保存为 `prepare_first_frame.py`。可使用已有的管线环境。单独准备图片时，给 Vflash 环境安装 Pillow 13 和 NumPy 2.3 即可。
+
+```bash
+python prepare_first_frame.py dial.jpg dial.png --width 540 --height 960
+```
+
+示例先校正照片方向，将透明部分合成在白底上，按中心等比裁切到 540 × 960 的可见画幅。左右各延展两列边缘像素，得到 544 × 960 的模型输入。开机前先检查 PNG，尤其注意靠近边缘的标签。请提供符合预期构图的 sRGB 单张照片，最多 2500 万像素。已有文件不会被覆盖。
+
+在已准备的运行时中，按返回值填写模型宽高和裁切量。以下示例对应上述尺寸。四个数字依次是**左、上、右、下**的像素数。解码器在编码前移除补边。原图与补边图分开保存。
+
+```python
+from pathlib import Path
+
+from vflash.pipeline import VideoRequest
+from vflash.pipeline.pika_av import PikaAVRecipe
+
+shot = VideoRequest(
+    "A silver radio sits on a desk. The white FM letters above the dial "
+    "remain legible as window light crosses the speaker grille. Soft room tone.",
+    first_frame=Path("dial.png"), width=544, height=960, seed=73,
+)
+result = runtime.generate(
+    shot, Path("outputs/radio"),
+    recipe=PikaAVRecipe(audio_steps=10),
+    video_crop=(2, 0, 2, 0),
+)
+```
+
 ## 确定参考图的作用
 
-固定开场时传入首帧。由外观照片生成新镜头时，选用独立 Ref 主干的 [Pika 参考图运行时](./pika-reference-weights)。已经有动作轨迹的源片可使用 [Remake](./remake)。
+由外观照片生成新镜头时，选用独立 Ref 主干的 [Pika 参考图运行时](./pika-reference-weights)。已经有动作轨迹的源片可使用 [Remake](./remake)。
 
 
 <span id="原版-bf16-参考执行" aria-hidden="true"></span><span id="bounded-decoder-tile-batches" aria-hidden="true"></span>

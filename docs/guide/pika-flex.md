@@ -44,9 +44,41 @@ Choose one example before calling `runtime.close()` and use a fresh output direc
 
 The separate pass verifies that picture latents stay fixed. The model may still introduce speech or misread a line. Check the delivered audio for content and timing. This argument applies to the prepared Pika text and first-frame Python path. Reference and Remake runtimes have their own audio contracts.
 
+## Prepare a photograph before starting the GPU {#prepare-first-frame}
+
+A Pika first frame sets the opening composition. Its file must match the **model** canvas exactly. The decoded picture can change fine text, even in the first displayed frame. When a visible marking matters, describe the verified characters and their position on the object. Check the result across the shot.
+
+[Download the CPU example](https://hansimov.github.io/vflash/prepare_first_frame.py) and save it as `prepare_first_frame.py`. Use the pipeline environment, or install Pillow 13 and NumPy 2.3 alongside Vflash for the preparation step alone.
+
+```bash
+python prepare_first_frame.py dial.jpg dial.png --width 540 --height 960
+```
+
+The example applies the photo's orientation, composites transparency over white and fits a centered crop to the visible 540 × 960 rectangle. It extends the left and right edges by two pixels each to make a 544 × 960 model input. Check the PNG before allocating a device, particularly when a label sits near the edge. Supply an sRGB photograph with the intended framing. The example accepts a single still up to 25 megapixels and leaves existing files untouched.
+
+For this size, use the returned dimensions and crop with a prepared runtime. The offsets are **left, top, right, bottom** in pixels. The decoder removes the extension before encoding. Keep the original first frame distinct from the padded PNG.
+
+```python
+from pathlib import Path
+
+from vflash.pipeline import VideoRequest
+from vflash.pipeline.pika_av import PikaAVRecipe
+
+shot = VideoRequest(
+    "A silver radio sits on a desk. The white FM letters above the dial "
+    "remain legible as window light crosses the speaker grille. Soft room tone.",
+    first_frame=Path("dial.png"), width=544, height=960, seed=73,
+)
+result = runtime.generate(
+    shot, Path("outputs/radio"),
+    recipe=PikaAVRecipe(audio_steps=10),
+    video_crop=(2, 0, 2, 0),
+)
+```
+
 ## Choose the reference contract
 
-Use a first frame to fix the opening picture. For a new shot informed by appearance photos, use the [Pika reference runtime](./pika-reference-weights); it owns a separate Ref trunk. For a source film with an already-defined gesture, use [Remake](./remake).
+For a new shot informed by appearance photos, use the [Pika reference runtime](./pika-reference-weights); it owns a separate Ref trunk. For a source film with an already-defined gesture, use [Remake](./remake).
 
 
 <span id="bounded-decoder-tile-batches" aria-hidden="true"></span>
